@@ -38,10 +38,20 @@ have_theme() {
     [ -d "$HOME/.local/share/icons/$1" ] || [ -d "/usr/share/icons/$1" ]
 }
 
+# One of the names this theme gives a pack: the bare base or a light/dark half,
+# with or without the system icons laid over it.
+from_pack() {   # THEME BASE
+    case "${1#Aura-Lucide--}" in
+        "$2"|"$2-Dark"|"$2-dark"|"$2-Light"|"$2-light") return 0 ;;
+    esac
+    return 1
+}
+
 apply() {
-    local scheme variant want c base
+    local scheme variant want c base cur forced
     icons_kept && return 0
-    base="${AURA_GLASS_ICONS:-${TAHOE_GLASS_ICONS:-}}"
+    forced="${AURA_GLASS_ICONS:-${TAHOE_GLASS_ICONS:-}}"
+    base="$forced"
     if [ -z "$base" ]; then
         if [ -r "$HOME/.config/aura-glass/icons" ]; then
             base="$(cat "$HOME/.config/aura-glass/icons")"
@@ -50,6 +60,15 @@ apply() {
         fi
     fi
     base="${base:-Colloid}"
+
+    # Only ever swap one half of the pack for the other. This runs at every
+    # login, so without the check an icon theme picked in GNOME Tweaks went back
+    # to the pack at the next one (#23). The installer sets the key itself when a
+    # pack is chosen, so nothing depends on this to put it there.
+    cur="$(gsettings get org.gnome.desktop.interface icon-theme 2>/dev/null | tr -d \")"
+    cur="${cur#\'}"; cur="${cur%\'}"
+    [ -n "$forced" ] || from_pack "$cur" "$base" || return 0
+
     scheme="$(gsettings get org.gnome.desktop.interface color-scheme 2>/dev/null || echo "''")"
     case "$scheme" in
         *prefer-dark*) variant="Dark" ;;
@@ -75,9 +94,6 @@ apply() {
         want="Aura-Lucide--$want"
     fi
 
-    local cur
-    cur="$(gsettings get org.gnome.desktop.interface icon-theme 2>/dev/null | tr -d \")"
-    cur="${cur#\'}"; cur="${cur%\'}"
     [ "$cur" = "$want" ] && return 0
     gsettings set org.gnome.desktop.interface icon-theme "$want"
 }

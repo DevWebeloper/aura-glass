@@ -161,6 +161,7 @@ aura-glass-update-check              # is there a newer release?
 - GNOME Shell **48, 49, 50 or 51**. Wayland is strongly preferred, since Blur My Shell is far less reliable on X11.
 - `bash`, `python3`, `git`, `curl`, plus whatever the installer offers to install for your distro.
 - The settings app and setup window also need PyGObject, libadwaita and pycairo (on Debian/Ubuntu that's `python3-gi python3-gi-cairo gir1.2-adw-1`).
+- The login screen also needs Pillow for Python, which the installer adds when you choose it.
 
 | Family | Status |
 |---|---|
