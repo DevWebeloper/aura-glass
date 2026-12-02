@@ -6299,7 +6299,10 @@ class Window(Adw.ApplicationWindow):
 
         self._osd_tint = frosted["osd_tint"]
         self._osd_tint_row = Adw.ActionRow(
-            title="Tint", subtitle="Background tint colour")
+            title="Tint",
+            # #000000 is "none picked" to apply_osd_background.
+            subtitle="Background tint colour. Reset gives the top bar tab your "
+                     "accent colour")
         self._osd_tint_swatch = Swatch(self._osd_tint, size=20, radius=5)
         self._osd_tint_label = Gtk.Label(label=self._osd_tint)
         self._osd_tint_label.add_css_class("monospace")

@@ -652,6 +652,10 @@ def osd_colours(repo):
     return {
         "background": "rgba(%d, %d, %d, %.2f)" % (
             *channels("bgcolor"), float(osd["alpha"]) / 100),
+        # tabAccentFill in patches/custom-osd-gnome50.patch: 60% accent in black.
+        # GTK's mix() takes the share of its second colour.
+        "tab_background": "alpha(mix(black, @aura_accent, 0.6), %.2f)" % (
+            float(osd["alpha"]) / 100),
         "fill": "rgba(%d, %d, %d, %.2f)" % (
             *channels("levcolor"), float(osd["levalpha"]) / 100),
     }
@@ -983,7 +987,8 @@ class Window(Adw.ApplicationWindow):
         """The popups' colours and padding. See osd_colours and OSD_DESIGNS.
 
         Its own provider because it never changes, so the opacity bar does not
-        reparse it on every step of a drag. The track is white 0.22 in both
+        reparse it on every step of a drag. The tab follows the accent picked on
+        the first page through @aura_accent. The track is white 0.22 in both
         designs' .level rules, and Custom OSD leaves it to them.
         """
         rules = [
@@ -995,6 +1000,7 @@ class Window(Adw.ApplicationWindow):
             "    background-color: rgba(255, 255, 255, 0.22);\n"
             "}\n"
             ".mock-osd-popup .mock-osd-fill { background-color: %(fill)s; }\n"
+            ".mock-osd-popup.mock-osd-tab { background-color: %(tab_background)s; }\n"
             % osd_colours(self.repo)]
         for suffix, scale in (("", 1), (".mock", OSD_MOCK_SCALE)):
             capsule, tab = OSD_DESIGNS["capsule"], OSD_DESIGNS["tab"]

@@ -354,10 +354,11 @@ ${C_BLD}aura-glass${C_OFF} — a fluid frosted-glass desktop for GNOME 48-51
                       --no-icons
     --osd-style capsule|tab
                       the OSD popup's design. capsule (the default) sits where
-                      it always has, with a thick bar. tab hangs from the top
-                      bar on one line
+                      it always has, with a thick bar. tab slides out of the
+                      top bar on one line, in the accent colour
     --osd-opacity N   volume & brightness popup opacity: 10-100% (default: 60)
-    --osd-tint HEX    volume & brightness popup tint colour (default: #000000)
+    --osd-tint HEX    volume & brightness popup tint colour (default: #000000,
+                      no tint: dark grey, and the accent colour on the tab)
     --no-popup-blur   keep flat translucent popups, menus and notifications, and
                       skip the blur behind them
     --no-bms-git      use Blur My Shell published build (implies --no-popup-blur)
