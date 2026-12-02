@@ -50,7 +50,7 @@ implementation view.
 | `--full` | | `extension-pack`, `osd` | all extras + icons + cursors + OSD |
 | `--osd` / `--no-osd` | on | `osd` (`0\|1`) | Custom OSD pill. A remembered `0` is what a flagless `--gui` update or `--force` reinstall reads back |
 | `--osd-device-name` / `--no-osd-device-name` | off | `osd-device-name` (`0\|1`) | Shows the speaker or screen name on the Custom OSD pill (`custom-osd/osd-all`, `label-all`) |
-| `--osd-style capsule\|tab` | `capsule` | `osd-style` | The Custom OSD popup's design: a thick bar at the popup's usual place, or a one-line tab hanging from the top bar (`custom-osd/osd-style`, Blur My Shell `osd-window-*`). Needs the patched Custom OSD and Blur My Shell builds. |
+| `--osd-style capsule\|tab` | `capsule` | `osd-style` | The Custom OSD popup's design: a thick bar at the popup's usual place, or a one-line tab that slides out of the top bar, in the accent colour unless `--osd-tint` picked another (`custom-osd/osd-style`, `custom-osd/tab-accent`, Blur My Shell `osd-window-*`). Needs the patched Custom OSD and Blur My Shell builds. |
 | `--bms-git` / `--no-bms-git` | git | `bms-ref`, `bms-source` | `--no-bms-git` (EGO build) also forces popup blur off. A remembered `ego` keeps a flagless re-run on the EGO build; `--bms-git` or `--popup-blur` typed override it |
 | `--rounded-blur` / `--no-rounded-blur` | retired | none | accepted and ignored. gnome-rounded-blur is no longer installed: Blur My Shell v76 rounds its blur itself. An older install's `rounded-blur` stamp only tells `uninstall.sh` to explain how to remove the library |
 | `--gui` / `--no-gui` | on | none | settings window (needs PyGObject, libadwaita, pycairo) |

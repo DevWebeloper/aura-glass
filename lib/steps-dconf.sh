@@ -1399,6 +1399,13 @@ apply_osd_style() {
 
 # Opacity and background tint for the volume and brightness popup.
 # Solid/performance mode forces alpha=100.0, matching dconf/solid.ini.
+#
+# #000000 is "no tint picked", not black. The capsule then keeps the preset's dark
+# grey, and the tab takes the accent colour (tab-accent), because it hangs from the
+# bar and reads as a piece of the theme. The accent is not resolved here: the
+# patched Custom OSD hands St the keyword, so a change made in GNOME Settings shows
+# without a retune. Written whatever the design, because only the tab reads it and
+# --osd-style then has nothing to keep in step.
 apply_osd_background() {
     local osd=/org/gnome/shell/extensions/custom-osd
     local opacity="${OSD_OPACITY:-}" memo_opacity="$CONF_DIR/osd-opacity"
@@ -1433,8 +1440,9 @@ apply_osd_background() {
         alpha="$(printf '%.1f' "$opacity")"
     fi
 
-    local bgcolor
+    local bgcolor tab_accent=false
     if [ "$tint" = "#000000" ]; then
+        tab_accent=true
         bgcolor="['0.11', '0.11', '0.12', '1.0']"
     else
         bgcolor="$(python3 -c "
@@ -1446,6 +1454,7 @@ print(f\"['{r:.2f}', '{g:.2f}', '{b:.2f}', '1.0']\")
 
     run dconf write "$osd/alpha" "$alpha"
     run dconf write "$osd/bgcolor" "$bgcolor"
+    run dconf write "$osd/tab-accent" "$tab_accent"
 
     ok "volume and brightness popup background updated (remembered for later runs)"
 }

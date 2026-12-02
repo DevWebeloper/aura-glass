@@ -82,7 +82,7 @@ machine, and it does so without a network, a download or anything to clean up:
 - **OSD**: the page's new question, **Capsule** or **Top bar tab** (`--osd-style`,
   the settings window's `OSD_STYLES` wording), drawn life size from `OSD_DESIGNS`,
   which copies the fixed pixels in `css/shell-00-flat.css`. Colours come from
-  `[custom-osd]` in `dconf/core.ini` (`osd_colours`), the icon from `symbols/lucide/`.
+  `[custom-osd]` in `dconf/core.ini` (`osd_colours`), with the tab in the picked accent, the icon from `symbols/lucide/`.
   The capsule sits near the foot of the screen, the tab flush under the top bar. With
   the popup off it shows GNOME's own instead. Every answer updates it at once. It
   can't blur, so the wall's soft blobs stand in. The mocks on the welcome and summary

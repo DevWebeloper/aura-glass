@@ -1,8 +1,8 @@
 diff --git a/extension.js b/extension.js
-index 27fbac8..8bd6ae0 100644
+index 27fbac8..9f5f5fc 100644
 --- a/extension.js
 +++ b/extension.js
-@@ -14,6 +14,85 @@ import {Extension, gettext as _, pgettext} from 'resource:///org/gnome/shell/ext
+@@ -14,6 +14,137 @@ import {Extension, gettext as _, pgettext} from 'resource:///org/gnome/shell/ext
  
  const OsdWindowManager = Main.osdWindowManager;
  
@@ -85,10 +85,62 @@ index 27fbac8..8bd6ae0 100644
 +  return Math.max(0, panelBox.y + panelBox.height - monitor.y);
 +}
 +
++// The tab slides out of the top bar and back into it, both ways at this pace.
++// GNOME's own 100 ms fade on a popup touching the bar read as popping in.
++const TAB_SLIDE_TIME = 200;
++
++// The tab's fill when no tint was picked (tab-accent): the accent, darkened,
++// because the name and the bar on it are white and the raw yellow or orange
++// would wash them out. At 60% white keeps 4.5:1 on all nine over a mid-bright
++// wallpaper at the stock opacity, and less accent lost its colour over a vivid one.
++// St resolves the accent, so a change in GNOME Settings lands without a retune.
++function tabAccentFill(alpha) {
++  return `st-transparentize(st-mix(-st-accent-color, #000000, 60%), ${(1 - alpha).toFixed(3)})`;
++}
++
++// Slides the tab to its place under the top bar. _tabTarget is where it is or is
++// heading, so a held volume key, which calls show() on every repeat, does not
++// restart the slide, and a key pressed while it closes turns it round.
++function openTab(osdW, monitor, height) {
++  const open = tabTop(monitor);
++  // The popup is drawn above a top bar that is see-through, so without the clip
++  // the slide would show over the bar, or on the monitor above. It is the
++  // window's, not the box's, so it stays put while the box moves, and Blur My
++  // Shell cuts the blur by the same clip. Only its top edge matters.
++  osdW.set_clip(-monitor.width, open, 3 * monitor.width, monitor.height);
++  osdW._tabClosed = open - height;
++
++  // GNOME starts a popup that was hidden at opacity 0.
++  if (osdW.opacity == 0 || osdW._tabTarget === undefined) {
++    osdW._hbox.translation_y = osdW._tabClosed;
++    osdW._tabTarget = osdW._tabClosed;
++  }
++  // The slide replaces GNOME's fade in, and cancels the fade out that ends
++  // closing (see the _hide injection).
++  osdW.remove_transition('opacity');
++  osdW.opacity = 255;
++
++  if (osdW._tabTarget === open)
++    return;
++  osdW._tabTarget = open;
++  osdW._hbox.ease({
++    translation_y: open,
++    duration: TAB_SLIDE_TIME,
++    mode: Clutter.AnimationMode.EASE_OUT_CUBIC,
++  });
++}
++
++// Back to a popup with no slide, for the other designs and for disable().
++function forgetTab(osdW) {
++  osdW.remove_clip();
++  delete osdW._tabTarget;
++  delete osdW._tabClosed;
++}
++
  export default class CustomOSDExtension extends Extension {
    constructor(metadata) {
      super(metadata);
-@@ -42,11 +121,11 @@ export default class CustomOSDExtension extends Extension {
+@@ -42,11 +173,11 @@ export default class CustomOSDExtension extends Extension {
    }
  
    _showOSD(osd) {
@@ -103,7 +155,7 @@ index 27fbac8..8bd6ae0 100644
      }
      if (osd == "Command OSD") {
        let cmdosd = this._settings.get_string('showosd');
-@@ -56,9 +135,9 @@ export default class CustomOSDExtension extends Extension {
+@@ -56,9 +187,9 @@ export default class CustomOSDExtension extends Extension {
        let level = parseFloat(cmdosd[3]);
        icon? icon = Gio.ThemedIcon.new_with_default_fallbacks(icon) : icon = this._custOSDIcon;
        if (level!=0 && !level)
@@ -115,17 +167,18 @@ index 27fbac8..8bd6ae0 100644
      }
    }
    
-@@ -188,6 +267,9 @@ export default class CustomOSDExtension extends Extension {
+@@ -188,6 +319,10 @@ export default class CustomOSDExtension extends Extension {
      let vpadding = this._settings.get_double("vpadding");
      let ringgap = this._settings.get_double("ring-gap");
      const bgImage = this._settings.get_string('background-image');
 +    const osdStyle = this._settings.get_string('osd-style');
 +    const styleClass = OSD_STYLE_CLASSES[osdStyle] ?? null;
 +    const tab = osdStyle == 'tab';
++    const tabAccent = this._settings.get_boolean('tab-accent');
  
      const red = parseInt(parseFloat(color[0]) * 255);
      const green = parseInt(parseFloat(color[1]) * 255);
-@@ -279,20 +361,48 @@ export default class CustomOSDExtension extends Extension {
+@@ -279,20 +414,49 @@ export default class CustomOSDExtension extends Extension {
  
        if(!osdW._levLabel) this._createLevLabel(osdW, monitorIndex);
  
@@ -173,13 +226,14 @@ index 27fbac8..8bd6ae0 100644
 +      // dconf/solid.ini raises alpha for performance mode. Only the geometry and
 +      // the type move to the stylesheet. An inline padding or spacing would beat
 +      // it. margin stays: the theme's .osd-window carries a 4em margin-bottom.
++      const fill = tab && tabAccent ? tabAccentFill(alpha) : `rgba(${bgred},${bggreen},${bgblue},${alpha})`;
 +      let hboxSty = styleClass
-+        ? ` background-color: rgba(${bgred},${bggreen},${bgblue},${alpha}); color: rgba(${red},${green},${blue},${falpha}); margin: 0px; `
++        ? ` background-color: ${fill}; color: rgba(${red},${green},${blue},${falpha}); margin: 0px; `
 +        : ` ${fontStyles} background-color: rgba(${bgred},${bggreen},${bgblue},${alpha}); color: rgba(${red},${green},${blue},${falpha}); 
                      padding: ${vpadding}px ${hpadding}px ${vpadding}px ${(100-osd_size)/10 + hpadding*1.25}px; margin: 0px; spacing: ${0.75*hpadding}px; `;
        
        // SHADOW 
-@@ -318,17 +428,27 @@ export default class CustomOSDExtension extends Extension {
+@@ -318,17 +482,27 @@ export default class CustomOSDExtension extends Extension {
        
        // DYNAMIC BLUR
        else if (bgeffect == "dynamic-blur") {
@@ -217,7 +271,7 @@ index 27fbac8..8bd6ae0 100644
        }
  
        // GLASS OR WOOD RAW OR WOOD POLISHED
-@@ -346,25 +466,27 @@ export default class CustomOSDExtension extends Extension {
+@@ -346,25 +520,27 @@ export default class CustomOSDExtension extends Extension {
        }
  
        if (bgeffect != "dynamic-blur") {
@@ -254,7 +308,7 @@ index 27fbac8..8bd6ae0 100644
  
      }
  
-@@ -384,6 +506,14 @@ export default class CustomOSDExtension extends Extension {
+@@ -384,6 +560,14 @@ export default class CustomOSDExtension extends Extension {
        osdW._hbox.remove_style_class_name(
          "osd-style"
        );
@@ -269,7 +323,7 @@ index 27fbac8..8bd6ae0 100644
        osdW._hbox.style = '';
        osdW._hbox.rotation_angle_z = 0;
        osdW._hbox.set_pivot_point(0.0,0.0);
-@@ -410,13 +540,11 @@ export default class CustomOSDExtension extends Extension {
+@@ -410,13 +594,18 @@ export default class CustomOSDExtension extends Extension {
        if (osdW._hideTimeoutId)
          GLib.source_remove(osdW._hideTimeoutId);
  
@@ -277,6 +331,13 @@ index 27fbac8..8bd6ae0 100644
 -      if (effect) {
 -        osdW._hbox.remove_effect_by_name('customOSD-dynamic');
 -      }
++      // The timeout that would have hidden an open popup is gone, and resetting
++      // the translation above dropped a slide that was closing the tab, with the
++      // hide at its end. Locking the screen comes through here.
++      if (osdW.visible)
++        this._injections["_hide"].call(osdW);
++      forgetTab(osdW);
++
 +      if (osdW._hbox.get_effect(BLUR_EFFECT))
 +        osdW._hbox.remove_effect_by_name(BLUR_EFFECT);
  
@@ -286,7 +347,7 @@ index 27fbac8..8bd6ae0 100644
          GLib.source_remove(osdW._blurTimeoutId);
          osdW._blurTimeoutId = null;
        }
-@@ -436,6 +564,12 @@ export default class CustomOSDExtension extends Extension {
+@@ -436,6 +625,12 @@ export default class CustomOSDExtension extends Extension {
      this.progressRing = false;
      this.progressSVGId = [];
      this.isClippedRedrawsSet = false;
@@ -299,7 +360,7 @@ index 27fbac8..8bd6ae0 100644
  
      this._resources = Gio.Resource.load(this.path + '/resources/custom-osd.gresource');
      Gio.resources_register(this._resources);
-@@ -462,13 +596,7 @@ export default class CustomOSDExtension extends Extension {
+@@ -462,13 +657,7 @@ export default class CustomOSDExtension extends Extension {
  
      // Check if Clipped Redraws flag is set externally (e.g. by Blur My Shell)
      this.redrawFlagTimeoutId = setTimeout( () => {
@@ -314,7 +375,7 @@ index 27fbac8..8bd6ae0 100644
      }, 2000);
  
   
-@@ -477,7 +605,17 @@ export default class CustomOSDExtension extends Extension {
+@@ -477,7 +666,17 @@ export default class CustomOSDExtension extends Extension {
        "show",
        function () {
    
@@ -333,7 +394,7 @@ index 27fbac8..8bd6ae0 100644
          let monitors = custOSD._settings.get_string("monitors");
    
          if (monitors == "primary" && monitor != Main.layoutManager.primaryMonitor){
-@@ -526,7 +664,11 @@ export default class CustomOSDExtension extends Extension {
+@@ -526,7 +725,11 @@ export default class CustomOSDExtension extends Extension {
          }
  
          const bgeffect = custOSD._settings.get_string("bg-effect");
@@ -346,7 +407,7 @@ index 27fbac8..8bd6ae0 100644
          numeric? this._levLabel.visible = this._level.visible : this._levLabel.visible = false;
          let levelOn = this._level.visible;
  
-@@ -537,15 +679,18 @@ export default class CustomOSDExtension extends Extension {
+@@ -537,15 +740,18 @@ export default class CustomOSDExtension extends Extension {
          }
          else 
            padding = custOSD.hpadding*1.65 + (100-custOSD.osd_size)/10;
@@ -367,7 +428,7 @@ index 27fbac8..8bd6ae0 100644
   
          let br1, br2;
          if(bradius < 0){
-@@ -560,20 +705,29 @@ export default class CustomOSDExtension extends Extension {
+@@ -560,20 +766,29 @@ export default class CustomOSDExtension extends Extension {
          }
  
          const sqrCircle = custOSD._settings.get_boolean("square-circle");
@@ -401,18 +462,22 @@ index 27fbac8..8bd6ae0 100644
          if(bgeffect == 'progress-ring') {
            custOSD.progressRing = true;
            custOSD.height = hbxH;
-@@ -598,17 +752,22 @@ export default class CustomOSDExtension extends Extension {
+@@ -598,17 +813,25 @@ export default class CustomOSDExtension extends Extension {
          let transX = h_percent * (monitor.width - hbxW)/100.0;
          this._hbox.translation_x = transX;
  
 -        let transY = -v_percent * (monitor.height - hbxH)/100.0;
+-        this._hbox.translation_y = transY;
 +        let transY = -v_percent * (monitor.height - (osdStyle == 'capsule' ? CAPSULE_ANCHOR_HEIGHT : hbxH))/100.0;
 +        // The tab has one place to be, so the position keys do not reach it.
 +        if (osdStyle == 'tab') {
 +          this._hbox.translation_x = 0;
-+          transY = tabTop(monitor);
++          openTab(this, monitor, hbxH);
 +        }
-         this._hbox.translation_y = transY;
++        else {
++          if (this._tabTarget !== undefined) forgetTab(this);
++          this._hbox.translation_y = transY;
++        }
  
 -        const effect = this._hbox.get_effect('customOSD-dynamic');
 +        const effect = this._hbox.get_effect(BLUR_EFFECT);
@@ -429,7 +494,35 @@ index 27fbac8..8bd6ae0 100644
                  GLib.source_remove(this._blurTimeoutId);
                  this._blurTimeoutId = null;
                });
-@@ -648,6 +807,11 @@ export default class CustomOSDExtension extends Extension {
+@@ -616,6 +839,27 @@ export default class CustomOSDExtension extends Extension {
+         }
+       }
+     );  
++
++    // The tab slides back into the bar first and GNOME's own hide runs after it,
++    // on a popup that is clipped away by then: the fade is not seen, and what
++    // else that hide does differs between GNOME versions. Opacity 0 is a popup
++    // that show() cancelled before it was seen.
++    const hide = OsdWindow.OsdWindow.prototype._hide;
++    this._injections["_hide"] = hide;
++    OsdWindow.OsdWindow.prototype._hide = function () {
++      if (this._tabTarget === undefined || this.opacity == 0) {
++        hide.call(this);
++        return;
++      }
++      this._hideTimeoutId = 0;
++      this._tabTarget = this._tabClosed;
++      this._hbox.ease({
++        translation_y: this._tabClosed,
++        duration: TAB_SLIDE_TIME,
++        mode: Clutter.AnimationMode.EASE_IN_CUBIC,
++        onComplete: () => hide.call(this),
++      });
++    };
+   }
+ 
+ 
+@@ -648,12 +892,18 @@ export default class CustomOSDExtension extends Extension {
      this._custOSDIcon = null;
      this._timeOSDIcon = null;
  
@@ -441,6 +534,13 @@ index 27fbac8..8bd6ae0 100644
      if (this.redrawFlagTimeoutId) {
        clearTimeout(this.redrawFlagTimeoutId);
        this.redrawFlagTimeoutId = null;
+     }
+     
+     this._removeInjection(OsdWindow.OsdWindow.prototype, this._injections, "show");
++    this._removeInjection(OsdWindow.OsdWindow.prototype, this._injections, "_hide");
+     this._injections = [];    
+   }
+ 
 diff --git a/metadata.json b/metadata.json
 index 8e79e77..60ba290 100644
 --- a/metadata.json
@@ -460,10 +560,10 @@ index 8e79e77..60ba290 100644
    "url": "https://github.com/neuromorph/custom-osd",
    "gettext-domain": "custom-osd",
 diff --git a/schemas/org.gnome.shell.extensions.custom-osd.gschema.xml b/schemas/org.gnome.shell.extensions.custom-osd.gschema.xml
-index d001692..2cd0ae1 100644
+index d001692..22be33b 100644
 --- a/schemas/org.gnome.shell.extensions.custom-osd.gschema.xml
 +++ b/schemas/org.gnome.shell.extensions.custom-osd.gschema.xml
-@@ -377,6 +377,11 @@
+@@ -377,6 +377,16 @@
        <summary>Profiles</summary>
        <description>Settings Profiles.</description>
      </key>
@@ -471,6 +571,11 @@ index d001692..2cd0ae1 100644
 +      <default>'capsule'</default>
 +      <summary>Aura Glass design</summary>
 +      <description>capsule or tab, set by install.sh --osd-style. Any other value keeps upstream's layout.</description>
++    </key>
++    <key type="b" name="tab-accent">
++      <default>false</default>
++      <summary>Aura Glass tab in the accent colour</summary>
++      <description>Fills the tab design with the accent colour, darkened, instead of bgcolor. Set by install.sh while no --osd-tint was picked.</description>
 +    </key>
      <key type="s" name="showosd">
        <default>''</default>
