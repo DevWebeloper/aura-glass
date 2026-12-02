@@ -221,6 +221,41 @@ install_copyous_deps() {
     fi
 }
 
+# Pillow blurs the desktop wallpaper for the login screen and lays it out per
+# monitor, in install_gdm and at every wallpaper change after it
+# (bin/aura-glass-gdm-sync). Imported rather than executed, so it cannot join
+# REQUIRED_CMDS either.
+PILLOW_PKGS_ARCH="python-pillow"
+PILLOW_PKGS_FEDORA="python3-pillow"
+PILLOW_PKGS_DEBIAN="python3-pil"
+PILLOW_PKGS_SUSE="python3-Pillow"
+
+# Choosing the login screen is the answer, so nothing is asked, and a failed
+# install is a warning: the login screen then gets a plain background.
+install_pillow() {
+    python3 -c 'import PIL' >/dev/null 2>&1 && return 0
+
+    local pkgs dnf_cmd=dnf rc=0
+    case "$DISTRO_FAMILY" in
+        arch)   pkgs="$PILLOW_PKGS_ARCH" ;;
+        fedora) pkgs="$PILLOW_PKGS_FEDORA"; have dnf5 && dnf_cmd=dnf5 ;;
+        debian) pkgs="$PILLOW_PKGS_DEBIAN" ;;
+        suse)   pkgs="$PILLOW_PKGS_SUSE" ;;
+        *)
+            warn "the login screen's wallpaper needs Pillow for Python: install it yourself"
+            return 0
+            ;;
+    esac
+    info "the login screen's wallpaper needs Pillow: $pkgs"
+    case "$DISTRO_FAMILY" in
+        arch)   run sudo pacman -S --needed --noconfirm $pkgs || rc=$? ;;
+        fedora) run sudo "$dnf_cmd" install -y $pkgs || rc=$? ;;
+        debian) run sudo apt-get install -y $pkgs || rc=$? ;;
+        suse)   run sudo zypper --non-interactive install $pkgs || rc=$? ;;
+    esac
+    [ "$rc" = 0 ] || warn "could not install $pkgs, so the login screen may not show your wallpaper"
+}
+
 # Nice to have, never fatal. msgfmt compiles Blur My Shell's translations when
 # it is built from git; without it the extension works and its preferences are
 # simply untranslated. Kept out of REQUIRED_CMDS so a missing gettext cannot

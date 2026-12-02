@@ -113,7 +113,11 @@ sync_wallpaper() {
     [ -d "$LAYOUT_DIR" ] && [ -w "$LAYOUT_DIR" ] && [ ! -L "$LAYOUT_DIR" ] && layouts="$LAYOUT_DIR"
     python3 - "$wall" "$tmp" "$layouts" "$USER_MONITORS" <<'PY' || { rm -f "$tmp"; return 0; }
 import os, sys, urllib.parse, subprocess, tempfile
-from PIL import Image, ImageFilter, ImageEnhance, ImageOps
+# Without Pillow render() still has ImageMagick to fall back on.
+try:
+    from PIL import Image, ImageFilter, ImageEnhance, ImageOps
+except ImportError:
+    Image = None
 
 src = sys.argv[1]
 dst = sys.argv[2]
@@ -297,6 +301,8 @@ def write_layouts(base):
 
 if not render():
     sys.exit(1)
+if Image is None:
+    sys.exit(0)
 base = Image.open(dst).convert('RGB')
 try:
     write_layouts(base)

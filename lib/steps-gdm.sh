@@ -35,6 +35,9 @@ GDM_THEME_MARKER=".aura-glass-gdm"
 # is a home directory too, so the login screen gets its own marked copy.
 GDM_FONT_ROOT="/usr/share/fonts/aura-glass"
 
+# A 16x9 PNG in the #222226 the wallpaper layout paints between monitors.
+GDM_PLAIN_PNG="iVBORw0KGgoAAAANSUhEUgAAABAAAAAJCAIAAAC0SDtlAAAAF0lEQVR42mNUUlJjIAUwMZAIRjXQRAMAxvwAfIOrJdMAAAAASUVORK5CYII="
+
 get_desktop_wallpaper() {
     local uri
     uri="$(gsettings get org.gnome.desktop.background picture-uri-dark 2>/dev/null || true)"
@@ -56,7 +59,11 @@ generate_gdm_wallpaper() {
 
     python3 - "$src" "$dst" <<'PY' || return 1
 import os, sys, urllib.parse, subprocess
-from PIL import Image, ImageFilter, ImageEnhance, ImageOps
+# Without Pillow render() still has ImageMagick to fall back on.
+try:
+    from PIL import Image, ImageFilter, ImageEnhance, ImageOps
+except ImportError:
+    Image = None
 
 src = sys.argv[1]
 dst = sys.argv[2]
@@ -657,6 +664,7 @@ install_gdm() {
     fi
 
     # 2. Prepare initial blurred desktop wallpaper in /usr/share/backgrounds/aura-gdm.png
+    install_pillow
     local target_wall="/usr/share/backgrounds/aura-gdm.png"
     local cur_wall; cur_wall="$(get_desktop_wallpaper)"
 
@@ -668,11 +676,19 @@ install_gdm() {
         if [ -n "$cur_wall" ] && generate_gdm_wallpaper "$cur_wall" "$tmp_init"; then
             sudo cp -f "$tmp_init" "$target_wall"
             rm -f "$tmp_init"
+            ok "GDM background configured from desktop wallpaper ($target_wall)"
         else
-            sudo touch "$target_wall"
+            # WhiteSur refuses a -b file that is not an image, so an empty
+            # placeholder here failed the whole login theme (#23). A picture
+            # from an earlier run is kept.
+            if [ ! -s "$target_wall" ]; then
+                base64 -d <<<"$GDM_PLAIN_PNG" > "$tmp_init"
+                sudo cp -f "$tmp_init" "$target_wall"
+                rm -f "$tmp_init"
+            fi
+            warn "could not make a login picture from the desktop wallpaper (${cur_wall:-none set})"
         fi
         sudo chown "$(id -un):$(id -gn)" "$target_wall" && sudo chmod 644 "$target_wall"
-        ok "GDM background configured from desktop wallpaper ($target_wall)"
     fi
     install_gdm_layout_unit
 
@@ -721,7 +737,10 @@ install_gdm() {
         progress_resume
 
         local gdm_log="/tmp/aura-gdm-install.log"
-        if sudo bash "$src/tweaks.sh" -g -b "$target_wall" -nb --silent-mode >"$gdm_log" 2>&1; then
+        # -nb -nd: the picture is blurred and darkened already. Without both,
+        # WhiteSur edits it with ImageMagick and, where that is missing, installs
+        # it by itself, on Arch through a full -Syyu.
+        if sudo bash "$src/tweaks.sh" -g -b "$target_wall" -nb -nd --silent-mode >"$gdm_log" 2>&1; then
             mkdir -p "$CONF_DIR"
             printf '%s\n' "dynamic" > "$CONF_DIR/gdm-installed"
             record_gdm_gresource
