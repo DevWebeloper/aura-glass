@@ -217,7 +217,7 @@ by `save_glass_mode_memos`.
 | File | Holds | Writer |
 |---|---|---|
 | `icon-pack` | as asked (`colloid`, `reversal-cyan`, `hatter-slate` …) or `keep` | `install_icons` / `apply_gsettings` |
-| `icons` | the resolved icon theme base name | `lib/steps-assets.sh` |
+| `icons` | the resolved icon theme base name | `lib/steps-assets.sh`, `lib/steps-dconf.sh` |
 | `cursor-pack` | `adwaita\|aosp\|mactahoe\|moga\|original\|<theme>` or `keep` | `apply_cursor_theme` |
 | `cursor-size` | px. Only when given | `apply_cursor_size` |
 | `font` | `system\|misans\|inter\|sf-pro` | `apply_font` |
@@ -277,7 +277,7 @@ cursor-size and font keys (what `original` / `system` restore).
 | `org.gnome.desktop.interface color-scheme` = `prefer-dark` | every full run or full retune (`apply_gsettings`) |
 | `org.gnome.desktop.interface accent-color` | `apply_accent` |
 | `org.gnome.desktop.interface gtk-theme` = `Aura-Glass` | styling on |
-| `org.gnome.desktop.interface icon-theme` | unless `--no-icons` (then the icon-sync service follows light/dark) |
+| `org.gnome.desktop.interface icon-theme` | unless `--no-icons` (then the icon-sync service follows light/dark, as long as the key still holds the pack) |
 | `org.gnome.desktop.interface cursor-theme`, `cursor-size` | unless `--no-cursors` / only if size given |
 | `org.gnome.desktop.interface font-name`, `document-font-name`; `org.gnome.desktop.wm.preferences titlebar-font` | `--font` (sizes kept) |
 | `org.gnome.desktop.wm.preferences button-layout` | `--window-buttons` |

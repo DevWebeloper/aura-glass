@@ -2255,6 +2255,10 @@ apply_icon_theme() {
         if remembering; then
             mkdir -p "$CONF_DIR"
             printf '%s\n' "$system" > "$CONF_DIR/system-icons"
+            # What icon-sync swaps the halves of. A pack that follows the accent
+            # changes name here without install_icons running, and the old name
+            # put the old colour back at the next login.
+            printf '%s\n' "$base" > "$CONF_DIR/icons"
         fi
         if [ "$system" = lucide ]; then
             write_system_icons "$base"
