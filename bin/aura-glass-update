@@ -41,6 +41,21 @@ set -euo pipefail
 PROGRESS_DIR=""
 PROGRESS_STEP=""
 
+# Find a Python interpreter that has PyGObject (gi module) available.
+# Prefers the system Python (/usr/bin/python3) since distro packages install there,
+# but falls back to PATH python3 if it happens to have the module.
+find_gui_python() {
+    if /usr/bin/python3 -c 'import gi; gi.require_version("Adw", "1"); gi.require_version("Gtk", "4.0"); from gi.repository import Adw, Gtk; import cairo' >/dev/null 2>&1; then
+        printf '/usr/bin/python3\n'
+        return 0
+    fi
+    if command -v python3 >/dev/null 2>&1 && python3 -c 'import gi; gi.require_version("Adw", "1"); gi.require_version("Gtk", "4.0"); from gi.repository import Adw, Gtk; import cairo' >/dev/null 2>&1; then
+        printf 'python3\n'
+        return 0
+    fi
+    return 1
+}
+
 pjson() {
     local s="$2"
     s="${s//\\/\\\\}"; s="${s//\"/\\\"}"; s="${s//$'\n'/\\n}"; s="${s//$'\t'/\\t}"
@@ -103,14 +118,18 @@ main() {
     local repo
     repo="$(cat "$conf/repo-path" 2>/dev/null || true)"
 
-    # The settings window names the update window rather than opening it. Its
+    # The settings window writes the update window rather than opening it. Its
     # own session, so it outlives this terminal and the checkout move below.
     # There is no password to ask for first: which parts this update touches,
     # and so whether any of them needs root, is only known once the target is
     # checked out. install.sh --update asks then, and says so in the window.
     if [ -n "${AURA_GLASS_UPDATE_WINDOW:-}" ] && [ -n "${AURA_GLASS_PROGRESS_DIR:-}" ]; then
-        setsid -f python3 "$AURA_GLASS_UPDATE_WINDOW" --dir "$AURA_GLASS_PROGRESS_DIR" \
-            --update </dev/null >/dev/null 2>&1 || true
+        local gui_python
+        gui_python="$(find_gui_python)" || true
+        if [ -n "$gui_python" ]; then
+            setsid -f "$gui_python" "$AURA_GLASS_UPDATE_WINDOW" --dir "$AURA_GLASS_PROGRESS_DIR" \
+                --update </dev/null >/dev/null 2>&1 || true
+        fi
     fi
 
     # Before anything can fail, so the window has a pid to watch and a reason
