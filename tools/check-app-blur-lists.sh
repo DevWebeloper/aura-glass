@@ -38,7 +38,7 @@ check_round_trip() {
     local literal
     literal="$(printf '%s\n' "$@" | app_blur_literal)"
     REPO_ROOT="$REPO_ROOT" LITERAL="$literal" LABEL="$label" \
-    python3 - "$@" <<'PY' || fail=1
+    /usr/bin/python3 - "$@" <<'PY' || fail=1
 import os, sys
 import gi
 gi.require_version("GLib", "2.0")
@@ -101,7 +101,7 @@ got="$(app_blur_lines 1 "a,b,c" "$CONF_DIR/app-blur-allow" shipped.default | tr 
 [ "$APP_BLUR_SELF" = "$GUI_APP_ID" ] || note \
     "APP_BLUR_SELF ($APP_BLUR_SELF) and GUI_APP_ID ($GUI_APP_ID) disagree"
 
-gui_self="$(python3 - "$REPO_ROOT" <<'PY'
+gui_self="$(/usr/bin/python3 - "$REPO_ROOT" <<'PY'
 import re, sys
 src = open(sys.argv[1] + "/gui/aura_glass_settings.py", encoding="utf-8").read()
 found = re.search(r'^APP_ID = "([^"]+)"', src, re.M)
