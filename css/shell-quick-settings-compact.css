@@ -1,0 +1,55 @@
+/* aura-glass: compact Quick Settings (--quick-settings-size compact)
+ *
+ * Only installed for that choice. No NN- prefix on purpose: the numbered
+ * sheets are copied on every run, and this one must be absent at the normal
+ * size. bin/aura-glass-apply splices it last, so it wins over
+ * shell-10-quick-settings.css and shell-40-quick-toggles.css on order alone;
+ * !important appears only where the theme or those sheets use it.
+ *
+ * Space only. No radius, colour or font size is set here: the panel corner is
+ * TOKEN_RADIUS_QUICK_SETTINGS, which must equal the blur corner behind it, and
+ * the tiles are pills at any height. That also keeps this sheet out of
+ * tools/token_manifest.py.
+ */
+
+/* 20px to 14px all round. Below 14 the first tile's pill starts to crowd the
+ * panel's 33px corner.
+ */
+.popup-menu-content.quick-settings,
+.quick-settings {
+  padding: 14px !important;
+}
+
+.quick-settings-grid {
+  spacing-rows: 8px;
+  spacing-columns: 8px;
+}
+
+/* Height only: the width stays the theme's 13em. 12em was tried and rendered,
+ * and it cut "Power M..." to "Power ..." and its subtitle with it. The arrow
+ * already leaves the label little room, so compact does not take any more.
+ *
+ * 2.6em is shell-40's own height for the tiles with an arrow, taken here by
+ * the plain ones too, so a row that mixes them is even. Two things would push
+ * the arrow tiles past it: the theme's 4px padding, and the arrow button, whose
+ * 2.4em plus shell-40's 0.25em margins is 2.9em. The padding goes, and the
+ * button keeps its 2.4em hit area and its side margins but only 0.1em above
+ * and below: 2.4 + 0.1 + 0.1 = 2.6.
+ */
+.quick-toggle,
+.quick-toggle-has-menu {
+  min-height: 2.6em;
+}
+
+.quick-toggle-has-menu {
+  padding: 0;
+}
+
+.quick-toggle-has-menu .quick-toggle-menu-button {
+  margin: 0.1em 0.25em;
+}
+
+.quick-slider {
+  padding-top: 0.15em;
+  padding-bottom: 0.15em;
+}

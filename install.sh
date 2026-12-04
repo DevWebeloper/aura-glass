@@ -126,6 +126,8 @@ WINDOW_BUTTONS=""        # empty = leave the titlebar as the system has it
 WINDOW_BUTTONS_EXPLICIT=""
 TITLEBUTTON_STYLE=""     # empty = remembered choice, then minimal
 TITLEBUTTON_STYLE_EXPLICIT=""
+QUICK_SETTINGS_SIZE=""   # empty = remembered choice, then normal
+QUICK_SETTINGS_SIZE_EXPLICIT=""
 APP_TRANSPARENCY=""   # empty = remembered choice, then off (e.g. 0.90 / 90%)
 APP_TRANSPARENCY_EXPLICIT=""
 APP_OPACITY=""        # empty = remembered choice, then 255 (e.g. 230)
@@ -394,6 +396,10 @@ ${C_BLD}aura-glass${C_OFF} — a fluid frosted-glass desktop for GNOME 48-51
                       hover), adwaita (always-visible neutral disc), material
                       (solid discs, close filled red) or flat (glyph only, no
                       disc ever). Remembered for later runs
+    --quick-settings-size SIZE
+                      Quick Settings panel spacing: normal (default) or compact
+                      (less space around and between the tiles). Remembered
+                      for later runs
     --window-blur     blur behind app windows (default: on behind all apps)
     --gtk-apps-blur   blur behind GTK / GNOME applications only (Files, Settings, Terminal - low CPU)
     --all-apps-blur   blur behind all application windows (default, heavy on CPU/GPU)
@@ -641,6 +647,8 @@ parse_flags() {
         --window-buttons=*) WINDOW_BUTTONS="${1#*=}"; WINDOW_BUTTONS_EXPLICIT=1; EXPLICIT_FLAGS=1; shift ;;
         --titlebar-button-style) TITLEBUTTON_STYLE="${2:-}"; TITLEBUTTON_STYLE_EXPLICIT=1; EXPLICIT_FLAGS=1; shift 2 ;;
         --titlebar-button-style=*) TITLEBUTTON_STYLE="${1#*=}"; TITLEBUTTON_STYLE_EXPLICIT=1; EXPLICIT_FLAGS=1; shift ;;
+        --quick-settings-size) QUICK_SETTINGS_SIZE="${2:-}"; QUICK_SETTINGS_SIZE_EXPLICIT=1; EXPLICIT_FLAGS=1; shift 2 ;;
+        --quick-settings-size=*) QUICK_SETTINGS_SIZE="${1#*=}"; QUICK_SETTINGS_SIZE_EXPLICIT=1; EXPLICIT_FLAGS=1; shift ;;
         --settings-only) SETTINGS_ONLY=1; WANT_DEPS=0; EXPLICIT_FLAGS=1; shift ;;
         --refresh-display) REFRESH_DISPLAY=1; EXPLICIT_FLAGS=1; shift ;;
         --incremental)   INCREMENTAL=1; EXPLICIT_FLAGS=1; shift ;;
@@ -1505,6 +1513,14 @@ if [ -n "$TITLEBUTTON_STYLE_EXPLICIT" ]; then
     case "$TITLEBUTTON_STYLE" in
         minimal|adwaita|material|flat) ;;
         *) die "unknown --titlebar-button-style '$TITLEBUTTON_STYLE' — pick minimal, adwaita, material or flat" ;;
+    esac
+fi
+
+# Same again; install_quick_settings_size reads the memo itself.
+if [ -n "$QUICK_SETTINGS_SIZE_EXPLICIT" ]; then
+    case "$QUICK_SETTINGS_SIZE" in
+        normal|compact) ;;
+        *) die "unknown --quick-settings-size '$QUICK_SETTINGS_SIZE' — pick normal or compact" ;;
     esac
 fi
 

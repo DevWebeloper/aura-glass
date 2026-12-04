@@ -102,6 +102,7 @@ implementation view.
 | `--radius-custom W,M,Q,N,D,P,O,B` | 8 integers within `radius_bounds`. Implies `custom` | `radius-custom` (a 7-field memo is widened with `,9999`) | | full |
 | `--window-buttons close\|all` | unset = leave GNOME's layout | `window-buttons` | | `window-buttons` |
 | `--titlebar-button-style S` | `minimal` (default), `adwaita`, `material`, `flat` | `titlebutton-style` | | `css` |
+| `--quick-settings-size S` | `normal` (default), `compact`. `compact` installs `shell-quick-settings-compact.css`: less padding around and spacing between the Quick Settings tiles, shorter tiles at the same width. A plain top-level memo, in no mode drawer, so it holds in Frosted and Performance alike | `quick-settings-size` | | `css` |
 | `--icons X` | `colloid` (flagless default), `reversal`, `hatter`, `-<colour>` variants, `original`, or an installed theme name | `icon-pack` (+ `icons` = resolved name) | | full |
 | `--no-icons` | leave the icon theme alone, permanently | `icon-pack` = `keep` | | full |
 | `--system-icons lucide\|pack` | `lucide` | `system-icons` | The small one-colour icons. `lucide` writes `Aura-Lucide--<pack>` themes that inherit the pack and points `icon-theme` at one. Ignored with `--no-icons`. | live |
@@ -182,6 +183,7 @@ not adaptive).
 | `smooth-animations` | `0\|1`, top-level | `apply_smooth_animations` |
 | `window-animation-speed`, `notification-animation-speed`, `menu-animation-speed` | 50–300, top-level | `apply_animation_speed` |
 | `titlebutton-style` | `minimal\|adwaita\|material\|flat` | `install_window_control_style` |
+| `quick-settings-size` | `normal\|compact` (written only when the flag was typed; missing or unknown means `normal`) | `install_quick_settings_size` |
 | `window-buttons` | `close\|all` | `apply_window_buttons` |
 
 ### Blur scope
