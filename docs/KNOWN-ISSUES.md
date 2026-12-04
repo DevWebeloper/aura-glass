@@ -62,6 +62,8 @@ When you fix one, move it to the bottom section with the commit that fixed it.
 | [KI-46](#ki-46) | Medium | **Fixed** | Pooled Blur My Shell effects kept their full-size buffers |
 | [KI-47](#ki-47) | Low | **Fixed** | Blur behind the date menu and quick-toggle menu stuck out past their corners |
 | [KI-48](#ki-48) | Low | **Fixed** | Blur corners did not match the painted corners on the switchers, resize popup, GTK app menus and input-method popup |
+| [KI-49](#ki-49) | Medium | **Fixed** (`feature/save-look`, needs a live check) | `--reset` forgot only some choices, and three settings stayed live at their old value |
+| [KI-50](#ki-50) | High | **Fixed** (`feature/save-look`) | A retune that changed icons, cursor or font made GNOME Shell restart every extension, and could take the session down |
 
 ---
 
@@ -1372,6 +1374,98 @@ is now unconsumed. Found by check-bms-patches.sh's radius-key step.
 **Verify.** Checked live on two machines. Open the window switcher, resize a
 window, a GTK app's context menu and an input-method popup over a bright
 wallpaper: no blur outside the corners.
+
+## KI-49
+
+**`--reset` forgot only some choices, and three settings stayed live at their
+old value** (fixed; 2026-12-04)
+
+**Symptom.** After `./install.sh --reset`, blur strengths and brightnesses, the
+popup and maximized opacities, the top bar height and the OSD colours came back
+as the user had set them, in the run and in the wizard's pre-filled answers.
+Grain, the window button layout and the cursor size did not go back to their
+defaults even when nothing remembered them any more.
+
+**Root cause.** Two parts. (1) `RESET_MEMOS` (`lib/steps-migrate.sh`) listed only part
+of the memos a run remembers. It missed
+`blur-brightness`, `{window,popup,lockscreen,maximized}-blur-strength`,
+`{window,popup,lockscreen,maximized}-blur-brightness`, `popup-opacity`,
+`maximized-opacity`, `maximized-panel-brightness`, `panel-height`,
+`osd-opacity`, `osd-tint`, `system-icons` and `window-menu`, so a reset left
+them in `$C`. (2) `apply_grain`, `apply_window_buttons` and `apply_cursor_size`
+return early when their memo is absent, because the key they set is shared
+with GNOME's own settings and a run that never chose it must not touch it.
+That is right for a never-chosen install and wrong right after a reset: the
+memo was gone, so nothing said the old value was ours to put back.
+
+**Fix.** The 17 memos are in `RESET_MEMOS`. `tray-icon-size` and
+`accent-from-wallpaper` stay out on purpose (comment above the list): the
+first is what the display's density last wrote, the second records an
+extension switch a reset does not touch. `reset_remembered_choices` appends
+each memo it moves to `CLEARED_MEMOS`, and `memo_cleared`
+(`lib/steps-dconf.sh`) lets the three functions tell "never chosen" from
+"just cleared": grain is set to `0`, `button-layout` and `cursor-size` are
+reset (and the GTK `settings.ini` cursor size rewritten). Since 2026-12-04 the
+first two go back to the value from before the choice instead, when there is a
+record of it (`$C/backups/<name>.before`): the default wiped a hand-set button
+layout and the 0.1 grain of Blur My Shell's liquid and vapor pipelines. `CLEARED_MEMOS` is
+empty on every other run, so a flagless run on an install that never chose
+them still touches nothing. `--load-look` removes memos the same way and
+fills the same list (ARCHITECTURE §14).
+
+**Verify.** On a fixture install that has chosen each of them, `--reset` leaves
+none of the 17 in `$C` and lands grain, button layout and cursor size on their
+defaults. A flagless run on an install that never chose them changes nothing.
+Not yet checked on a live desktop.
+
+---
+
+## KI-50
+
+**A retune that changed the login screen's look restarted every extension, and
+could take the session down** (fixed; 2026-12-04)
+
+**Symptom.** With the login screen set up, changing the accent, icons, cursor or
+font reloaded every extension one or more times within seconds: panel blur
+flashed, the clipboard extension started again. The maintainer's desktop froze
+for good at 15:49:30 on 2026-12-04, 14 s after the third such reload. That
+freeze left no core dump or kernel message, so it is not proven to be this bug.
+
+**Root cause.** Two parts, both in `lib/steps-gdm.sh`. (1) `gdm_look_apply_root`
+ran `dconf update` to rebuild `/etc/dconf/db/gdm`. That command rebuilds every
+database in `/etc/dconf/db` and emits `WritabilityNotify "/"` for each one. Where
+the user profile names a system database (`system-db:local`, as on CachyOS),
+every running program then re-reads all its settings, and
+`extensionSystem.js` answers `writable-changed` on `enabled-extensions` and on
+`disabled-extensions` by disabling and enabling all extensions, once for each
+key. (2) `sync_gdm_look_if_installed` restarted `aura-glass-gdm-sync.service` and
+ran `--once` before it synced the look itself. Both compare the `gdm-look` memo
+when they start, found the old one, and copied the same icon packs and font at
+the same time: each removed the other's `.aura-glass-tmp` directory ("mv: cannot
+stat"), and two `dconf update` runs landed in the same 2 ms.
+
+**Reproduction.** A headless GNOME Shell 51.2 with its own `HOME`, session bus,
+system bus and the maintainer's extensions, going through accent changes,
+`--undo-look` and `--load-look`. 40 runs without the broadcast: no extension
+restart, slowest ping 11 ms. The same runs with the broadcast `dconf update`
+sends: every extension restarted each time, and the shell aborted during the
+second run in `g_time_zone_ref` (a `GnomeWallClock` used after it was freed,
+inside a settings-changed handler). That bug is upstream. This project only has
+to stop causing the broadcast.
+
+**Fix.** `compile_gdm_dconf` runs `dconf compile` on the login screen's database
+alone. The file is byte-identical to what `dconf update` writes, and no signal is
+sent. The greeter reads it when it starts. The look is now synced before the unit
+restarts, so the other two find a matching memo. `tools/check-gdm-perms.sh`
+checks both.
+
+**Verify.** Change the accent on an install with `--gdm`. `journalctl -b
+_COMM=sudo` shows `dconf compile` once and no `dconf update`, and no extension
+logs a restart.
+Checked on the maintainer's desktop on 2026-12-04 (GNOME Shell
+51.2): an accent change, `--undo-look` twice and `--load-look` gave four `dconf
+compile` runs, no `WritabilityNotify` and a slowest shell ping of 14 ms. Only the
+Helper reloaded, once, because its installed copy differed from the repo's.
 
 ---
 

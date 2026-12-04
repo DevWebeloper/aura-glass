@@ -342,7 +342,16 @@ RESET_MEMOS=(
     icon-pack icons cursor-pack cursor-size font
     update-check update-channel rounded-blur-choice
     extension-pack extension-catalog osd osd-device-name osd-style bms-source
+    blur-brightness window-blur-strength window-blur-brightness
+    popup-blur-strength popup-blur-brightness lockscreen-blur-strength
+    lockscreen-blur-brightness maximized-blur-strength maximized-blur-brightness
+    popup-opacity maximized-opacity maximized-panel-brightness panel-height
+    osd-opacity osd-tint system-icons window-menu
 )
+# Not in the list, on purpose: tray-icon-size is what the display's density
+# last wrote (a reset must not make the next run read a hand-set tray as
+# unchanged), and accent-from-wallpaper records an extension switch that
+# aura-glass-ext flipped, which a reset does not touch.
 
 reset_remembered_choices() {
     [ "${RESET:-0}" = 1 ] || return 0
@@ -358,6 +367,9 @@ reset_remembered_choices() {
         if [ -e "$CONF_DIR/$name" ]; then
             mv "$CONF_DIR/$name" "$RESET_DIR/"
             moved=$((moved + 1))
+            # Remembered for the apply_* functions that do nothing without a
+            # memo: see memo_cleared in lib/steps-dconf.sh.
+            CLEARED_MEMOS="${CLEARED_MEMOS:-} $name "
         fi
     done
     ok "$moved remembered choice(s) moved to $RESET_DIR — everything starts from its default"

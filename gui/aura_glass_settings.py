@@ -699,7 +699,8 @@ SEARCH_INDEX = {
                   "quick settings", "quick settings size", "compact",
                   "game mode", "gamescope", "gamepad",
                   "volume", "device name", "speaker", "osd", "popup design",
-                  "capsule", "tab"],
+                  "capsule", "tab", "save", "load", "export", "import",
+                  "undo", "look", "backup"],
     "radius": ["corner", "rounding", "square", "rounded", "pill"],
     "apps": ["allow", "block", "per-app", "whitelist", "blacklist",
              "patterns", "wildcard", "window class",
@@ -724,7 +725,8 @@ SEARCH_INDEX = {
 SEARCH_TABS = {
     "appearance": {
         "look": ["accent", "colour", "color", "font", "volume", "device name",
-                 "speaker"],
+                 "speaker", "save", "load", "export", "import", "undo", "look",
+                 "backup"],
         "packs": ["icon", "cursor", "pointer", "colloid", "reversal",
                   "hatter", "mactahoe", "aosp"],
         "bars": ["titlebar", "window buttons", "traffic lights",
@@ -1443,6 +1445,59 @@ def read_grain_memo():
     if not math.isfinite(value):
         return 0
     return int(round(min(max(value, 0.0), 1.0) * 100))
+
+
+# Saving, loading and undoing a look. install.sh owns all three (--save-look,
+# --load-look, --undo-look in lib/steps-look.sh) and this window only builds
+# their argv, the same way it does for Apply. The file name travels as one argv
+# item behind an =, never through a shell and never as a separate word that
+# could be read as a flag, so a path that starts with a dash still works.
+LOOK_FILE_NAME = "my-look.aura-look"
+LOOK_RUN_FLAGS = ("--load-look", "--undo-look")
+
+
+def last_look_path():
+    """The undo snapshot install.sh keeps (BACKUP_DIR/last-look, lib/steps.sh)."""
+    return os.path.join(CONF_DIR, "backups", "last-look")
+
+
+def look_flag(action, path=None):
+    """The one install.sh flag for "save", "load" or "undo"."""
+    if action == "undo":
+        return "--undo-look"
+    return "--%s-look=%s" % (action, path)
+
+
+def is_look_run(args):
+    """Whether args are a Load or an Undo rather than Apply's setting flags."""
+    return any(a.split("=", 1)[0] in LOOK_RUN_FLAGS for a in args)
+
+
+def installer_argv(repo, args):
+    """install.sh with args: Apply's flags, or one load-look / undo-look flag.
+
+    Load and Undo already mean --settings-only --yes, and install.sh refuses to
+    mix them with --incremental or any setting flag, so they get no prefix.
+    """
+    installer = ["bash", os.path.join(repo, "install.sh")]
+    if is_look_run(args):
+        return installer + list(args)
+    return installer + ["--settings-only", "--incremental", "--yes"] + list(args)
+
+
+def look_rows_state(pending, running, preview, has_undo):
+    """(rows usable, why not or None, Undo usable) for the Your look group.
+
+    The same three things that keep Apply from running: a change nobody has
+    applied yet (Load and Undo would replace it, and Save writes what is
+    applied, which is not what the page shows), a run in progress, and a live
+    preview. Undo also needs a snapshot to go back to.
+    """
+    if running:
+        return False, "Wait until the current run is done", False
+    if pending or preview:
+        return False, "Apply or undo your pending changes first", False
+    return True, None, has_undo
 
 
 def read_adaptive_profile():
@@ -4997,6 +5052,9 @@ class Window(Adw.ApplicationWindow):
         # generation so an answer for flags that have since changed is dropped.
         self._plan_timer = 0
         self._plan_generation = 0
+        # True while a --save-look run is going; the three Your look rows wait
+        # for it, since it takes the same operation lock as every other run.
+        self._look_saving = False
 
         self._apply = Gtk.Button(sensitive=False)
         self._apply.add_css_class("suggested-action")
@@ -5602,6 +5660,7 @@ class Window(Adw.ApplicationWindow):
 
     def _sync_preview_bar(self):
         self._preview_reveal.set_reveal_child(self._preview_active)
+        self._sync_look_rows()
 
     def _on_close_request(self, _window):
         if not self._apply.get_sensitive():
@@ -5670,6 +5729,7 @@ class Window(Adw.ApplicationWindow):
         self._repair_reapply.set_sensitive(False)
         self._repair_full.set_sensitive(False)
         self._apply_text.set_label("Applying…")
+        self._sync_look_rows()
         self._apply_spinner.set_visible(True)
         self._apply_status.remove_css_class("error")
         self._apply_status.set_label(message)
@@ -5930,6 +5990,7 @@ class Window(Adw.ApplicationWindow):
                                           "osd_device_name")
         osd.add(self._osd_device_name_row)
         page.add(osd)
+        page.add(self._build_your_look_group())
         look_page = page
         page = Adw.PreferencesPage()
 
@@ -6020,6 +6081,142 @@ class Window(Adw.ApplicationWindow):
             ("bars", "Titlebar & top bar",
              "preferences-desktop-display-symbolic", page),
         ])
+
+    def _build_your_look_group(self):
+        """Save, Load and Undo, the whole look in one file.
+
+        install.sh does the work (--save-look, --load-look, --undo-look); the
+        rows are insensitive in the cases Apply is, see look_rows_state.
+        """
+        group = Adw.PreferencesGroup(
+            title="Your look",
+            description="Colours, glass, corners and sizes. Icons, cursors, "
+                        "fonts and app lists are not included.")
+        self._look_rows = {}
+        for action, title, label, handler in (
+                ("save", "Save look", "Save…", self._on_save_look),
+                ("load", "Load look", "Load…", self._on_load_look),
+                ("undo", "Undo last change", "Undo", self._on_undo_look)):
+            row = Adw.ActionRow(title=title)
+            button = Gtk.Button(label=label, valign=Gtk.Align.CENTER)
+            button.connect("clicked", handler)
+            row.add_suffix(button)
+            row.set_activatable_widget(button)
+            group.add(row)
+            self._look_rows[action] = row
+        # Nothing is pending in a window that has only just been built, and the
+        # other pages' rows that _current reads are not built yet.
+        self._sync_look_rows([])
+        return group
+
+    def _sync_look_rows(self, args=None):
+        """Set the three rows to what look_rows_state says for right now.
+
+        args is the pending flag list when the caller has it; without it the
+        window works it out, the same way _mark_dirty does.
+        """
+        if args is None:
+            args = self._current().flags_against(self._applied)
+        preview = (self._preview_active or self._preview_proc is not None
+                   or bool(self._preview_timer)
+                   or self._preview_terminal_requested)
+        usable, why, undo_usable = look_rows_state(
+            bool(args), self._running or self._look_saving, preview,
+            os.path.isfile(last_look_path()))
+        rows = self._look_rows
+        rows["save"].set_sensitive(usable)
+        rows["load"].set_sensitive(usable)
+        rows["undo"].set_sensitive(undo_usable)
+        rows["save"].set_subtitle(why or "Write the applied look to a file")
+        rows["load"].set_subtitle(why or "Replace the look with one from a file")
+        rows["undo"].set_subtitle(
+            why or ("Go back to the look before the last change" if undo_usable
+                    else "Nothing to undo yet"))
+
+    def _look_dialog(self, title, save, on_path):
+        """A Gtk.FileDialog; on_path(path) runs for a local file only.
+
+        Closing the dialog is not an error and says nothing. A file that is not
+        on this computer (get_path() is None) cannot be handed to install.sh.
+        """
+        dialog = Gtk.FileDialog(title=title)
+        if save:
+            dialog.set_initial_name(LOOK_FILE_NAME)
+
+        def chosen(_dialog, result):
+            try:
+                gfile = (dialog.save_finish if save
+                         else dialog.open_finish)(result)
+            except GLib.Error as exc:
+                if any(exc.matches(Gtk.dialog_error_quark(), code)
+                       for code in (Gtk.DialogError.DISMISSED,
+                                    Gtk.DialogError.CANCELLED)):
+                    return
+                self._toasts.add_toast(Adw.Toast(
+                    title="Could not open the file dialog: %s" % exc.message))
+                return
+            path = gfile.get_path()
+            if path is None:
+                self._toasts.add_toast(Adw.Toast(
+                    title="Pick a file on this computer"))
+                return
+            on_path(path)
+
+        (dialog.save if save else dialog.open)(self, None, chosen)
+
+    def _on_save_look(self, _button):
+        if self._repo is None:
+            return
+        self._look_dialog("Save look", True, self._save_look_to)
+
+    def _save_look_to(self, path):
+        """Run install.sh --save-look in the background and say how it went."""
+        output = []
+        self._look_saving = True
+        self._sync_look_rows()
+
+        def done(ok, message):
+            self._look_saving = False
+            self._sync_look_rows()
+            if ok:
+                self._toasts.add_toast(Adw.Toast(
+                    title="Saved the look to %s" % os.path.basename(path)))
+                return
+            why = output[-1] if output else message
+            self._toasts.add_toast(Adw.Toast(
+                title="Could not save the look — %s" % why))
+
+        stream_command(
+            ["bash", os.path.join(self._repo, "install.sh"),
+             look_flag("save", path)],
+            lambda line: output.append(line.strip()) if line.strip() else None,
+            done)
+
+    def _on_load_look(self, _button):
+        if self._repo is None:
+            return
+        self._look_dialog("Load look", False, self._load_look_from)
+
+    def _load_look_from(self, path):
+        self._run_look(look_flag("load", path))
+
+    def _on_undo_look(self, _button):
+        if self._repo is None:
+            return
+        self._run_look(look_flag("undo"))
+
+    def _run_look(self, flag):
+        """Load or Undo: the same queue, wrapper and progress bar as Apply.
+
+        Not through _on_apply, which returns when no setting flag changed.
+        """
+        if self._running or self._preview_terminal_requested:
+            self._toasts.add_toast(Adw.Toast(
+                title="Another installer operation is already running"))
+            return
+        self._preview_terminal_requested = True
+        self._sync_look_rows()
+        self._preview_queue.request_terminal("apply", (flag,))
 
     def _sync_panel_height(self):
         scale = self._panel_height_scale
@@ -9462,6 +9659,7 @@ class Window(Adw.ApplicationWindow):
         self._apply.set_sensitive(bool(args) and self._repo is not None
                                   and not self._running)
         self._sync_pending(args)
+        self._sync_look_rows(args)
         self._schedule_preview(args)
 
     def _sync_pending(self, args):
@@ -10382,15 +10580,17 @@ class Window(Adw.ApplicationWindow):
         # removing them here would drop the window back to the gtk.css GTK read at
         # startup, and the installer's GTK refresh is skipped when the preview
         # already wrote the same file. done() reloads them from the final file.
-        installer = ["bash", os.path.join(self._repo, "install.sh"),
-                     "--settings-only", "--incremental", "--yes"] + args
+        installer = installer_argv(self._repo, args)
         if self._preview_session is None:
             argv = installer
         else:
             argv = ["bash", os.path.join(self._repo, "bin",
                                            "aura-glass-preview"),
                     "commit", "--session", self._preview_session, "--"] + installer
-        self._run_started("Applying what changed…")
+        self._run_started(
+            "Undoing the last change…" if args[0] == "--undo-look"
+            else "Loading the look…" if is_look_run(args)
+            else "Applying what changed…")
         log_append(self._apply_log, "$ " + " ".join(argv[1:]))
 
         def done(ok, message):
@@ -10412,7 +10612,14 @@ class Window(Adw.ApplicationWindow):
                     failed = "install.sh failed"
                     if message:
                         failed = "%s — %s" % (failed, message)
-                    self._run_finished(False, failed)
+                    # A failed Load or Undo can have moved memos before it put
+                    # the old ones back, so the window reads the disk again
+                    # instead of trusting what it showed before.
+                    try:
+                        if is_look_run(args):
+                            self._reload()
+                    finally:
+                        self._run_finished(False, failed)
                     self._toasts.add_toast(Adw.Toast(
                         title="Could not apply — see the details"))
                     return

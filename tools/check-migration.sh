@@ -174,6 +174,210 @@ printf 'frosted\n' > "$c8/glass-mode"; rm -f "$h8/enabled.log"
 solid_in "$h8"
 check "clean install untouched"    "$([ -e "$h8/enabled.log" ] && echo yes || echo no)" "no"
 
+printf '\n9. --reset: every memo goes, and what no memo can undo lands on its default\n'
+# A look that holds a memo --reset leaves behind would not be forgotten by it.
+# modes.<mode>.<key> is the drawer, which --reset moves aside whole as `modes`.
+missing="$(HOME="$h" bash -c '
+    set -euo pipefail
+    REPO_ROOT="'"$REPO_ROOT"'"
+    eval "$(grep -E "^(VALID_ACCENTS|VALID_GLASS_MODES)=" "$REPO_ROOT/install.sh")"
+    . "$REPO_ROOT/lib/common.sh"
+    . "$REPO_ROOT/tokens/tokens.sh"
+    . "$REPO_ROOT/lib/steps.sh"
+    for f in "$REPO_ROOT"/lib/steps-*.sh; do . "$f"; done
+    look_tables_init
+    for key in "${!LOOK_KEYS[@]}" modes; do
+        case " ${RESET_MEMOS[*]} " in *" $key "*) ;; *) echo "$key" ;; esac
+    done | LC_ALL=C sort | tr "\n" " "
+' 2>&1)"
+check "every look memo is in RESET_MEMOS" "$missing" ""
+
+# One file per RESET_MEMOS name (a drawer for `modes`), then the real function.
+h9="$(mktemp -d)"; trap 'rm -rf "$h" "$h2" "$h3" "$h4" "$h5" "$h8" "$h9"' EXIT
+left="$(HOME="$h9" RESET=1 DRY_RUN=0 bash -c '
+    set -euo pipefail
+    REPO_ROOT="'"$REPO_ROOT"'"
+    . "$REPO_ROOT/lib/common.sh"
+    . "$REPO_ROOT/lib/steps.sh"
+    . "$REPO_ROOT/lib/steps-migrate.sh"
+    mkdir -p "$CONF_DIR/modes/frosted"
+    printf 90 > "$CONF_DIR/modes/frosted/blur-strength"
+    for name in "${RESET_MEMOS[@]}"; do
+        [ "$name" = modes ] || printf x > "$CONF_DIR/$name"
+    done
+    reset_remembered_choices >/dev/null
+    for name in "${RESET_MEMOS[@]}"; do
+        [ ! -e "$CONF_DIR/$name" ] || echo "left:$name"
+        case " ${CLEARED_MEMOS:-} " in *" $name "*) ;; *) echo "not-noted:$name" ;; esac
+    done
+    [ -f "$RESET_DIR/modes/frosted/blur-strength" ] || echo "modes-not-kept"
+' 2>&1 | tr "\n" " ")"
+check "reset moves every memo aside and notes it" "$left" ""
+
+# The real installer on fixture installs, with dconf and gsettings over a JSON
+# file as in check-incremental-apply.py (a stand-alone copy of that stub).
+mkdir -p "$h9/stubs"
+cat > "$h9/stubs/stub" <<'STUB'
+#!/usr/bin/env python3
+import json, os, sys
+tool = os.path.basename(sys.argv[0])
+args = sys.argv[1:]
+path = os.environ["AG_STATE"]
+state = json.load(open(path)) if os.path.exists(path) else {}
+def save():
+    json.dump(state, open(path, "w"), sort_keys=True)
+verb = args[0] if args else ""
+if tool == "dconf":
+    if verb == "read":
+        print(state.get(args[-1], ""))
+    elif verb == "write":
+        state[args[1]] = args[2]; save()
+    elif verb == "reset":
+        for key in [k for k in state if k == args[-1] or (args[1] == "-f" and k.startswith(args[-1]))]:
+            del state[key]
+        save()
+    elif verb == "load":
+        section = ""
+        for line in sys.stdin:
+            line = line.rstrip("\n")
+            if line.startswith("["):
+                section = line[1:-1]
+                section = "" if section == "/" else section + "/"
+            elif "=" in line and not line.startswith("#"):
+                key, value = line.split("=", 1)
+                state[args[1] + section + key] = value
+        save()
+    elif verb == "dump":
+        sections = {}
+        for key, value in sorted(state.items()):
+            if key.startswith(args[1]):
+                head, _, name = key[len(args[1]):].rpartition("/")
+                sections.setdefault(head or "/", []).append("%s=%s" % (name, value))
+        for head, lines in sections.items():
+            print("[%s]" % head); print("\n".join(lines)); print()
+elif tool == "gsettings":
+    if verb == "get":
+        print(state.get("gs:%s %s" % (args[1], args[2]), "''"))
+    elif verb == "set":
+        state["gs:%s %s" % (args[1], args[2])] = args[3]; save()
+    elif verb == "reset":
+        state.pop("gs:%s %s" % (args[1], args[2]), None); save()
+elif tool == "gnome-shell":
+    print("GNOME Shell 50.0")
+elif tool == "pgrep":
+    sys.exit(1)
+STUB
+chmod +x "$h9/stubs/stub"
+for name in dconf gsettings gnome-shell gnome-extensions systemctl gdbus busctl fc-match \
+            fc-cache flatpak notify-send sudo gtk-update-icon-cache update-desktop-database \
+            pgrep pkill setsid; do
+    ln -s stub "$h9/stubs/$name"
+done
+make_install() {   # make_install NAME: an install the installer takes for existing
+    local home="$h9/$1" sheet
+    mkdir -p "$home/.config/aura-glass"
+    for sheet in .themes/Aura-Glass/gnome-shell/gnome-shell.css .themes/Aura-Glass/gtk-4.0/gtk.css \
+                 .themes/Aura-Glass/gtk-3.0/gtk.css .config/gtk-4.0/gtk.css \
+                 .config/gtk-4.0/gtk-dark.css .config/gtk-3.0/gtk.css; do
+        mkdir -p "$home/$(dirname "$sheet")"
+        printf '/* base */\n' > "$home/$sheet"
+    done
+}
+retune() {   # retune NAME FLAG...: the real installer, as the settings app's full Apply runs it
+    local name="$1"; shift
+    if ! HOME="$h9/$name" PATH="$h9/stubs:$PATH" AG_STATE="$h9/$name/state.json" \
+            XDG_CURRENT_DESKTOP=GNOME XDG_RUNTIME_DIR="$h9/$name" DBUS_SESSION_BUS_ADDRESS=disabled: \
+            timeout 120 "$REPO_ROOT/install.sh" --settings-only --yes "$@" \
+            </dev/null >"$h9/$name.log" 2>&1; then
+        bad "install.sh --settings-only $* failed (log: $h9/$name.log)"
+    fi
+}
+live() {   # live NAME KEY: what the stubbed desktop holds
+    python3 -c 'import json, sys; print(json.load(open(sys.argv[1])).get(sys.argv[2], "unset"))' \
+        "$h9/$1/state.json" "$2"
+}
+grain_live() {   # grain_live NAME: the noise strength in the blur pipelines
+    live "$1" /org/gnome/shell/extensions/blur-my-shell/pipelines \
+        | sed -n "s/.*'noise': <\([0-9.]*\)>.*/\1/p" | head -n 1
+}
+buttons_key="gs:org.gnome.desktop.wm.preferences button-layout"
+cursor_key="gs:org.gnome.desktop.interface cursor-size"
+
+# Chosen, then reset.
+make_install chosen
+retune chosen --grain 0.4 --window-buttons all --cursor-size 48 --panel-height 30
+check "chosen: grain is live"           "$(grain_live chosen)" "0.4"
+check "chosen: window buttons are live" "$(live chosen "$buttons_key")" "appmenu:minimize,maximize,close"
+check "chosen: cursor size is live"     "$(live chosen "$cursor_key")" "48"
+check "chosen: panel height remembered" "$(cat "$h9/chosen/.config/aura-glass/panel-height")" "30"
+retune chosen --reset
+check "reset: grain back to 0.0"               "$(grain_live chosen)" "0.0"
+check "reset: window buttons back to GNOME's"  "$(live chosen "$buttons_key")" "unset"
+check "reset: cursor size back to GNOME's"     "$(live chosen "$cursor_key")" "unset"
+check "reset: window-buttons memo gone" "$([ -e "$h9/chosen/.config/aura-glass/window-buttons" ] && echo yes || echo no)" "no"
+check "reset: cursor-size memo gone"    "$([ -e "$h9/chosen/.config/aura-glass/cursor-size" ] && echo yes || echo no)" "no"
+check "reset: panel height at the theme's 40" "$(cat "$h9/chosen/.config/aura-glass/panel-height")" "40"
+check "reset: the 30 is kept in backups/reset-*" \
+    "$(cat "$h9"/chosen/.config/aura-glass/backups/reset-*/panel-height 2>/dev/null)" "30"
+
+# Never chosen: the same three values are the user's own or GNOME's, so a
+# flagless run must leave them where they are.
+make_install never
+retune never
+sed -i "s/'noise': <0.0>/'noise': <0.7>/g" "$h9/never/state.json"
+python3 - "$h9/never/state.json" "$buttons_key" "$cursor_key" <<'PY'
+import json, sys
+path, buttons, cursor = sys.argv[1:]
+state = json.load(open(path))
+state[buttons] = "'close:'"
+state[cursor] = "40"
+json.dump(state, open(path, "w"), sort_keys=True)
+PY
+retune never
+check "never chosen: grain untouched"          "$(grain_live never)" "0.7"
+check "never chosen: window buttons untouched" "$(live never "$buttons_key")" "'close:'"
+check "never chosen: cursor size untouched"    "$(live never "$cursor_key")" "40"
+check "never chosen: no memo for any of them" \
+    "$(cd "$h9/never/.config/aura-glass" && ls grain window-buttons cursor-size 2>/dev/null | wc -l | tr -d ' ')" "0"
+
+# Set by hand, then chosen, then forgotten: what comes back is the user's value,
+# not the default, through a reset, an undo, and an undo after a redo. One noise
+# effect is moved apart from the others, because each has to get its own back.
+python3 - "$h9/never/state.json" <<'PY'
+import json, sys
+path = sys.argv[1]
+state = json.load(open(path))
+key = "/org/gnome/shell/extensions/blur-my-shell/pipelines"
+state[key] = state[key].replace("'noise': <0.7>", "'noise': <0.2>", 1)
+json.dump(state, open(path, "w"), sort_keys=True)
+PY
+grains() { live "$1" /org/gnome/shell/extensions/blur-my-shell/pipelines | grep -o "'noise': <[0-9.]*>" | tr -d "\n'"; }
+by_hand="$(grains never)"
+case "$by_hand" in *0.2*0.7*) ;; *) bad "by hand: the fixture needs two different grains, has $by_hand" ;; esac
+hand_back() {   # hand_back LABEL: the two hand-set values are live, with no memo
+    check "$1: window buttons are the hand-set ones" "$(live never "$buttons_key")" "'close:'"
+    check "$1: every grain is the hand-set one" "$(grains never)" "$by_hand"
+    check "$1: no memo for either" \
+        "$(cd "$h9/never/.config/aura-glass" && ls grain window-buttons 2>/dev/null | wc -l | tr -d ' ')" "0"
+}
+retune never --grain 0.4 --window-buttons all
+check "by hand: the choice is live" "$(live never "$buttons_key") $(grain_live never)" "appmenu:minimize,maximize,close 0.4"
+retune never --grain 0.5 --window-buttons close
+retune never --reset
+hand_back "by hand, reset"
+retune never --grain 0.4 --window-buttons all
+for label in undo redo "second undo"; do
+    HOME="$h9/never" PATH="$h9/stubs:$PATH" AG_STATE="$h9/never/state.json" XDG_CURRENT_DESKTOP=GNOME \
+        XDG_RUNTIME_DIR="$h9/never" DBUS_SESSION_BUS_ADDRESS=disabled: timeout 120 \
+        "$REPO_ROOT/install.sh" --undo-look --yes </dev/null >"$h9/never.log" 2>&1 \
+        || bad "install.sh --undo-look failed ($label, log: $h9/never.log)"
+    if [ "$label" = redo ]; then
+        check "by hand, redo: the choice is live" "$(live never "$buttons_key") $(grain_live never)" "appmenu:minimize,maximize,close 0.4"
+    else
+        hand_back "by hand, $label"
+    fi
+done
+
 printf '\n'
 [ "$fail" = 0 ] && { printf '  all migration checks passed\n\n'; exit 0; }
 printf '  migration checks FAILED\n\n'; exit 1

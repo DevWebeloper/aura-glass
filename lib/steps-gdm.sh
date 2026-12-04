@@ -489,6 +489,16 @@ gdm_run_privileged() {
     fi
 }
 
+# The login screen's database alone, not "dconf update". That rebuilds every
+# database in /etc/dconf/db and tells each running program that all its settings
+# may have changed. GNOME Shell answers by disabling and enabling every extension,
+# twice, and in a test session with this project's extensions it crashed on the
+# second such broadcast (KI-50). compile writes the same bytes and tells nobody:
+# the only reader is the greeter, which reads the file when it starts.
+compile_gdm_dconf() {
+    sudo dconf compile "$GDM_DCONF_DIR/db/gdm" "$GDM_DCONF_DIR/db/gdm.d"
+}
+
 gdm_look_apply_root() {
     local icon="$1" cursor="$2" size="$3" font="$4" fontdir="$5"
     local names=() name
@@ -513,7 +523,7 @@ gdm_look_apply_root() {
         [ -n "$size" ] && printf 'cursor-size=%s\n' "$size" || true
         [ -n "$font" ] && printf "font-name='%s'\n" "$font" || true
     } | sudo tee "$GDM_DCONF_DIR/db/gdm.d/90-aura-glass" >/dev/null
-    sudo dconf update
+    compile_gdm_dconf
 }
 
 # The login screen's cursor and icons, as the desktop has them now. The settings
@@ -555,7 +565,7 @@ unsync_gdm_look() {
     remove_gdm_font
     if [ -e "$GDM_DCONF_DIR/db/gdm.d/90-aura-glass" ]; then
         sudo rm -f "$GDM_DCONF_DIR/db/gdm.d/90-aura-glass"
-        sudo dconf update 2>/dev/null || true
+        compile_gdm_dconf 2>/dev/null || true
     fi
     if [ -e "$CONF_DIR/gdm-dconf-profile" ]; then
         sudo rm -f "$GDM_DCONF_DIR/profile/gdm"
@@ -624,13 +634,16 @@ gdm_look_matches_memo() {
 # After a change the login screen mirrors: the wallpaper, primary monitor, cursor,
 # icons and font. The wallpaper and monitor need no root; the look does, so it
 # follows every change, with a polkit prompt when sudo needs a password.
+# The look goes first: the restarted unit and --once both compare the gdm-look memo
+# at their start, so with the memo still old they copied the same packs at the same
+# moment and removed each other's temp directories (KI-50).
 sync_gdm_look_if_installed() {
+    sync_gdm_look_only
     if [ -r "$CONF_DIR/gdm-installed" ] || [ -r "$CONF_DIR/gdm-monitors-synced" ]; then
         install_gdm_sync_unit
         # run, so a dry run reports it instead of copying into GDM's home.
         run "$REPO_ROOT/bin/aura-glass-gdm-sync" --once >/dev/null 2>&1 || true
     fi
-    sync_gdm_look_only
 }
 
 # The look half alone: cursor, icons and font. An Apply that changed one of

@@ -120,7 +120,8 @@ Before calling a change done, walk the paths it can be reached from:
 6. **Preview.** Does `aura-glass-preview set` show it without writing a memo? Does `revert` put it back?
 7. **Adaptive.** After `active` then `restore`, is the desktop identical to before? In both modes?
 8. **Uninstall.** Is everything the change installs also removed?
-9. **Checks.** Add or extend the checker for any new duplicated fact (C6).
+9. **Look and reset.** If the change adds a memo that decides colour, glass, corners, size or pace: is it in `LOOK_KEYS` (with the regex and range its flag uses) and in `RESET_MEMOS`? If its `apply_*` does nothing when the memo is absent, does it use `memo_cleared` so a reset or a load lands on the default?
+10. **Checks.** Add or extend the checker for any new duplicated fact (C6).
 
 ## 5. Checks worth adding (proposals, not yet written)
 

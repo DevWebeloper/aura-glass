@@ -138,6 +138,8 @@ a restart.
 | Backups, dry-run, memo guard | `lib/common.sh` (`backup_once`, `run`, `remembering`) |
 | Dependencies, distro detection | `lib/distro.sh` |
 | Legacy rename (`tahoe-glass`) | `lib/steps-migrate.sh` |
+| Save, load and undo a look (`--save-look`, `--load-look`, `--undo-look`), the look file format and its checks, the undo snapshot `$C/backups/last-look` | `lib/steps-look.sh` (`LOOK_KEYS`, `look_parse`, `look_handle`, `look_exit`); called from `install.sh` after `reset_remembered_choices`. See CONFIG-REFERENCE §1.5, ARCHITECTURE §14 |
+| `--reset` (forget every remembered choice) and the apply functions that put the default back | `RESET_MEMOS`, `reset_remembered_choices` in `lib/steps-migrate.sh`; `memo_cleared` and `memo_first_chosen` in `lib/steps-dconf.sh` (`apply_grain`, `apply_window_buttons`, `apply_cursor_size`) |
 | Update check / channel | `bin/aura-glass-update-check`, `systemd/aura-glass-update-check.*`, `current_branch` / `is_test_build` in the GUI |
 | Installing an update, release list, history | `bin/aura-glass-update`, `updates_snapshot` / `_render_updates` / `update_blockers` in the GUI |
 | Uninstall | `uninstall.sh` |
