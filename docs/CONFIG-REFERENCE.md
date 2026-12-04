@@ -21,7 +21,7 @@ implementation view.
 
 `--reset` moves every remembered choice (`RESET_MEMOS` in `lib/steps-migrate.sh`) to `$C/backups/reset-<time>/` before anything reads a memo, so the run and the wizard start from defaults. A cancelled wizard puts them back. Machine state (`repo-path`, stamps, `bms-ref`, GDM records) stays. Two look memos stay on purpose: `tray-icon-size` (what the display's density last wrote, so a reset must not make the next run read a hand-set tray as unchanged) and `accent-from-wallpaper` (it records an extension switch `aura-glass-ext` flipped, which a reset does not touch).
 
-A memo a reset moved aside is named in `CLEARED_MEMOS` for the rest of the run. The three `apply_*` functions that do nothing when no memo exists (`apply_grain`, `apply_window_buttons`, `apply_cursor_size`) read it through `memo_cleared` (`lib/steps-dconf.sh`) and put the default back: grain `0`, `button-layout` reset, `cursor-size` reset and the GTK `settings.ini` copies rewritten. On any other run `CLEARED_MEMOS` is empty, so a flagless run on an install that never chose them touches nothing.
+A memo a reset moved aside is named in `CLEARED_MEMOS` for the rest of the run. The three `apply_*` functions that do nothing when no memo exists (`apply_grain`, `apply_window_buttons`, `apply_cursor_size`) read it through `memo_cleared` (`lib/steps-dconf.sh`) and put back what was there before the choice: `button-layout` and each pipeline's grain from `$C/backups/<name>.before` (without a record, reset and `0`), `cursor-size` reset and the GTK `settings.ini` copies rewritten. On any other run `CLEARED_MEMOS` is empty, so a flagless run on an install that never chose them touches nothing.
 
 | Flag | Effect |
 |---|---|
@@ -172,7 +172,9 @@ undo has no Incr. class: it is always the full `--settings-only` retune.
   memos are put back and it says so. `--dry-run` lists each `set` and `remove`
   and stops.
 - **Replace rules.** A look memo the file lacks is removed and lands on its
-  default live (`CLEARED_MEMOS`, §1 Run control). The two retired brightness
+  default live, or for the window buttons and the grain on what was there before
+  they were chosen (`CLEARED_MEMOS`, §1 Run control). That value stays on this
+  machine: it is never in a look file. The two retired brightness
   memos (`window-brightness`, `popup-brightness`) are removed too: the
   per-surface brightness reads them whenever its own memo is absent. Each
   mode drawer is deleted and rewritten from the file's `modes.<mode>.` lines;
@@ -343,6 +345,7 @@ by `save_glass_mode_memos`.
 | `<name>.absent` | there was no file. Uninstall deletes ours |
 | `<name>.stood-down` | a `.absent` file moved aside by the retired solid mode. Put back and removed by `migrate_solid_era` |
 | `reset-<time>/` | the memos a `--reset` moved aside. Copy one back to undo a reset |
+| `window-buttons.before`, `grain.before` | `button-layout`, and the strength of each noise effect by its id, as they were when `--window-buttons` / `--grain` was chosen over no memo. Rewritten each time that happens. Read when the memo is cleared (`--reset`, a look without it). Stays with the memos: gone when uninstall removes `$C` |
 | `last-look` | the look as it was before the last run that changed it, in the look file format (§1.5). Written by `look_exit` at the end of a run, read by `--undo-look`. Uninstall removes it: a later install must not undo into this one's look |
 
 Names: `gnome-shell.css`, `gtk4-gtk.css`, `gtk4-gtk-dark.css`, `gtk3-gtk.css`.

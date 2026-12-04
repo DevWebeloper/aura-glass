@@ -1404,7 +1404,10 @@ extension switch a reset does not touch. `reset_remembered_choices` appends
 each memo it moves to `CLEARED_MEMOS`, and `memo_cleared`
 (`lib/steps-dconf.sh`) lets the three functions tell "never chosen" from
 "just cleared": grain is set to `0`, `button-layout` and `cursor-size` are
-reset (and the GTK `settings.ini` cursor size rewritten). `CLEARED_MEMOS` is
+reset (and the GTK `settings.ini` cursor size rewritten). Since 2026-12-04 the
+first two go back to the value from before the choice instead, when there is a
+record of it (`$C/backups/<name>.before`): the default wiped a hand-set button
+layout and the 0.1 grain of Blur My Shell's liquid and vapor pipelines. `CLEARED_MEMOS` is
 empty on every other run, so a flagless run on an install that never chose
 them still touches nothing. `--load-look` removes memos the same way and
 fills the same list (ARCHITECTURE §14).

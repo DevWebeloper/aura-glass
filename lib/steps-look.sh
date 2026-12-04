@@ -380,7 +380,8 @@ look_unstash() {
 
 # LOOK_VALUES into the memos: every look memo the file does not have goes, the
 # ones it has are written. CLEARED_MEMOS gets the ones that went, so the apply_*
-# functions that do nothing without a memo put the default back.
+# functions that do nothing without a memo put back what was there before it, and
+# ADDED_MEMOS the ones that are new, so they know to keep what is there now.
 look_replace_memos() {
     local key mode had
     mkdir -p "$CONF_DIR"
@@ -395,6 +396,7 @@ look_replace_memos() {
         rm -f "$CONF_DIR/$key"
         if [ -n "${LOOK_VALUES[$key]+set}" ]; then
             printf '%s\n' "${LOOK_VALUES[$key]}" > "$CONF_DIR/$key"
+            [ "$had" = 1 ] || ADDED_MEMOS="${ADDED_MEMOS:-} $key "
         elif [ "$had" = 1 ]; then
             CLEARED_MEMOS="${CLEARED_MEMOS:-} $key "
         fi

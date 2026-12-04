@@ -340,6 +340,44 @@ check "never chosen: cursor size untouched"    "$(live never "$cursor_key")" "40
 check "never chosen: no memo for any of them" \
     "$(cd "$h9/never/.config/aura-glass" && ls grain window-buttons cursor-size 2>/dev/null | wc -l | tr -d ' ')" "0"
 
+# Set by hand, then chosen, then forgotten: what comes back is the user's value,
+# not the default, through a reset, an undo, and an undo after a redo. One noise
+# effect is moved apart from the others, because each has to get its own back.
+python3 - "$h9/never/state.json" <<'PY'
+import json, sys
+path = sys.argv[1]
+state = json.load(open(path))
+key = "/org/gnome/shell/extensions/blur-my-shell/pipelines"
+state[key] = state[key].replace("'noise': <0.7>", "'noise': <0.2>", 1)
+json.dump(state, open(path, "w"), sort_keys=True)
+PY
+grains() { live "$1" /org/gnome/shell/extensions/blur-my-shell/pipelines | grep -o "'noise': <[0-9.]*>" | tr -d "\n'"; }
+by_hand="$(grains never)"
+case "$by_hand" in *0.2*0.7*) ;; *) bad "by hand: the fixture needs two different grains, has $by_hand" ;; esac
+hand_back() {   # hand_back LABEL: the two hand-set values are live, with no memo
+    check "$1: window buttons are the hand-set ones" "$(live never "$buttons_key")" "'close:'"
+    check "$1: every grain is the hand-set one" "$(grains never)" "$by_hand"
+    check "$1: no memo for either" \
+        "$(cd "$h9/never/.config/aura-glass" && ls grain window-buttons 2>/dev/null | wc -l | tr -d ' ')" "0"
+}
+retune never --grain 0.4 --window-buttons all
+check "by hand: the choice is live" "$(live never "$buttons_key") $(grain_live never)" "appmenu:minimize,maximize,close 0.4"
+retune never --grain 0.5 --window-buttons close
+retune never --reset
+hand_back "by hand, reset"
+retune never --grain 0.4 --window-buttons all
+for label in undo redo "second undo"; do
+    HOME="$h9/never" PATH="$h9/stubs:$PATH" AG_STATE="$h9/never/state.json" XDG_CURRENT_DESKTOP=GNOME \
+        XDG_RUNTIME_DIR="$h9/never" DBUS_SESSION_BUS_ADDRESS=disabled: timeout 120 \
+        "$REPO_ROOT/install.sh" --undo-look --yes </dev/null >"$h9/never.log" 2>&1 \
+        || bad "install.sh --undo-look failed ($label, log: $h9/never.log)"
+    if [ "$label" = redo ]; then
+        check "by hand, redo: the choice is live" "$(live never "$buttons_key") $(grain_live never)" "appmenu:minimize,maximize,close 0.4"
+    else
+        hand_back "by hand, $label"
+    fi
+done
+
 printf '\n'
 [ "$fail" = 0 ] && { printf '  all migration checks passed\n\n'; exit 0; }
 printf '  migration checks FAILED\n\n'; exit 1

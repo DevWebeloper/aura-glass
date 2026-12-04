@@ -1510,11 +1510,26 @@ PY
 # Whether this run just cleared NAME's memo (--reset moving it aside, or a look
 # that does not have it). The apply_* functions that do nothing when no memo
 # exists, because the value they set is shared with GNOME's own settings, use
-# it to tell "never chosen, leave it" from "chosen and now forgotten, put the
-# default back". Empty on every other run, so a flagless run on an install that
+# it to tell "never chosen, leave it" from "chosen and now forgotten, put back
+# what was there". Empty on every other run, so a flagless run on an install that
 # never chose them still touches nothing.
 memo_cleared() {
     case "${CLEARED_MEMOS:-}" in
+        *" $1 "*) return 0 ;;
+    esac
+    return 1
+}
+
+# Whether this run is the one that chooses NAME after it was unset: the value
+# live now is then somebody else's, and apply_grain and apply_window_buttons keep
+# it in $BACKUP_DIR/NAME.before for memo_cleared to put back. A look load writes
+# the memos before anything is applied, so the file alone cannot answer;
+# look_replace_memos names the ones it added. Not gsettings_backup_once, which
+# keeps the first value forever: here the user may have set it by hand again
+# since the choice was last undone, and the newest one is theirs.
+memo_first_chosen() {
+    [ -e "$CONF_DIR/$1" ] || return 0
+    case "${ADDED_MEMOS:-}" in
         *" $1 "*) return 0 ;;
     esac
     return 1
@@ -1530,15 +1545,21 @@ memo_cleared() {
 # pipelines key — remembers the choice so the next install does not silently
 # put the grain back.
 apply_grain() {
-    local want="${GRAIN:-}" memo="$CONF_DIR/grain"
+    local want="${GRAIN:-}" memo="$CONF_DIR/grain" keep="" back=""
     if [ -z "$want" ] && [ -f "$memo" ]; then
         want="$(cat "$memo" 2>/dev/null || true)"
     fi
     # No memo is "leave it", except right after one was cleared (--reset, or a
-    # look without grain): then the answer is the shipped 0.0, or the old
-    # strength would stay live with nothing left to say it was chosen.
+    # look without grain): then each noise effect gets back the strength it had
+    # before the choice, or the old one would stay live with nothing left to say
+    # it was chosen. Per effect, because they differ: Blur My Shell's liquid and
+    # vapor pipelines carry 0.1 where the shipped ones carry 0.0. An effect with
+    # no record (chosen before records were kept) gets the shipped 0.0.
     if [ -z "$want" ] && memo_cleared grain; then
         want=0
+        back="$BACKUP_DIR/grain.before"
+    elif [ -n "$want" ] && memo_first_chosen grain; then
+        keep="$BACKUP_DIR/grain.before"
     fi
     [ -n "$want" ] || return 0
 
@@ -1547,20 +1568,39 @@ apply_grain() {
         return 0
     fi
 
-    python3 - "$want" <<'PY' || { warn "could not set grain"; return 0; }
-import re, subprocess, sys
-want = float(sys.argv[1])
+    python3 - "$want" "$keep" "$back" <<'PY' || { warn "could not set grain"; return 0; }
+import os, re, subprocess, sys
+want, keep, back = float(sys.argv[1]), sys.argv[2], sys.argv[3]
 KEY = "/org/gnome/shell/extensions/blur-my-shell/pipelines"
 cur = subprocess.run(["dconf", "read", KEY], capture_output=True, text=True).stdout.strip()
 if not cur:
     sys.exit(0)
-new = re.sub(r"('noise': <)[0-9.]+(>)", lambda m: m.group(1) + repr(want) + m.group(2), cur)
+NOISE = re.compile(r"('id': <'([^']*)'>, 'params': <\{[^}]*?'noise': <)([0-9.]+)(>)")
+if keep:
+    live = [(m.group(2), m.group(3)) for m in NOISE.finditer(cur)]
+    # All of them on the new strength already, with a record: an earlier try that
+    # stopped before its memo. What is live then is ours, not the user's.
+    if not (os.path.exists(keep) and all(float(v) == want for _, v in live)):
+        os.makedirs(os.path.dirname(keep), exist_ok=True)
+        with open(keep, "w") as out:
+            out.writelines("%s %s\n" % pair for pair in live)
+before = {}
+if back and os.path.exists(back):
+    with open(back) as kept:
+        before = dict(line.split() for line in kept if len(line.split()) == 2)
+new = NOISE.sub(lambda m: m.group(1) + repr(float(before.get(m.group(2), want))) + m.group(4), cur)
 # Compared as numbers: see the note in apply_glass_style.
 _num = re.compile(r"-?\d+\.\d+(?:e[-+]?\d+)?")
 if (_num.sub(lambda m: repr(float(m.group())), new)
         != _num.sub(lambda m: repr(float(m.group())), cur)):
     subprocess.run(["dconf", "write", KEY, new], check=True)
 PY
+    # Nothing is chosen after a clear, so nothing is remembered: a memo of 0 here
+    # would make the next full run write 0 over what was just put back.
+    if memo_cleared grain && [ -z "${GRAIN:-}" ]; then
+        ok "blur grain is back to what it was before it was chosen"
+        return 0
+    fi
     run mkdir -p "$CONF_DIR"
     printf '%s\n' "$want" > "$memo"
     ok "blur grain set to $want (remembered for future installs)"
@@ -1996,12 +2036,20 @@ apply_adaptive_blur() {
 # set it by hand years ago, so a flagless install has no business asserting a
 # value over theirs.
 apply_window_buttons() {
-    local want="${WINDOW_BUTTONS:-}" memo="$CONF_DIR/window-buttons" layout
+    local want="${WINDOW_BUTTONS:-}" memo="$CONF_DIR/window-buttons" layout live
+    local schema=org.gnome.desktop.wm.preferences before="$BACKUP_DIR/window-buttons.before"
     if [ -z "$want" ] && [ -f "$memo" ]; then
         want="$(cat "$memo" 2>/dev/null || true)"
     fi
     if [ -z "$want" ] && memo_cleared window-buttons; then
-        run gsettings reset org.gnome.desktop.wm.preferences button-layout
+        # The layout from before the choice, which may be one this theme has no
+        # name for (an icon on the left). Reset first and set only if that is not
+        # it, so a key that was never set goes back to unset.
+        run gsettings reset "$schema" button-layout
+        live="$(cat "$before" 2>/dev/null || true)"
+        if [ -n "$live" ] && [ "$live" != "$(gsettings get "$schema" button-layout 2>/dev/null || true)" ]; then
+            run gsettings set "$schema" button-layout "$live"
+        fi
         return 0
     fi
     [ -n "$want" ] || return 0
@@ -2016,7 +2064,16 @@ apply_window_buttons() {
                return 0 ;;
     esac
 
-    run gsettings set org.gnome.desktop.wm.preferences button-layout "$layout"
+    if [ "${DRY_RUN:-0}" != 1 ] && memo_first_chosen window-buttons; then
+        live="$(gsettings get "$schema" button-layout 2>/dev/null || true)"
+        # Already the new layout, with a record: an earlier try that stopped
+        # before its memo, as in apply_grain.
+        if [ ! -e "$before" ] || [ "$live" != "'$layout'" ]; then
+            mkdir -p "$BACKUP_DIR"
+            printf '%s\n' "$live" > "$before"
+        fi
+    fi
+    run gsettings set "$schema" button-layout "$layout"
     if [ "${DRY_RUN:-0}" != 1 ]; then
         mkdir -p "$CONF_DIR"
         printf '%s\n' "$want" > "$memo"

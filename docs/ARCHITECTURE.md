@@ -546,7 +546,12 @@ The apply functions that return early when no memo exists (`apply_grain`,
 `apply_window_buttons`, `apply_cursor_size`) would leave the old value live
 after a load removed its memo. `look_replace_memos` and `--reset` name each
 memo they removed in `CLEARED_MEMOS`, and those functions ask `memo_cleared`
-(`lib/steps-dconf.sh`) to put the default back. See KI-49.
+(`lib/steps-dconf.sh`) and put back what was there before. For the window
+buttons and the grain that is a record, `$C/backups/<name>.before`, written by
+the run that first chose them (`memo_first_chosen`, with `ADDED_MEMOS` for the
+memos a load added), because the value may be one the user set by hand or one
+Blur My Shell ships. Without a record, and for the cursor size, it is the
+default. See KI-49.
 
 The file is outside input. `look_parse` is the security boundary: every key
 must be in `LOOK_KEYS` and every value must match its regex and range before

@@ -777,8 +777,8 @@ def check_reset(temp, home, stubs):
     for name in ("grain", "window-buttons", "blur-strength", "panel-height", "osd-opacity",
                  "maximized-opacity", "popup-opacity"):
         path = "file .config/aura-glass/" + name
-        # A grain memo of 0 is the reset run writing the default it just applied.
-        assert after.get(path) in (plain.get(path), b"0\n"), \
+        assert after.get(path) == plain.get(path) or (
+            name not in ("grain", "window-buttons") and after.get(path) == b"0\n"), \
             "reset left the %s memo on %r" % (name, after.get(path))
 
 
