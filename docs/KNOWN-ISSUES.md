@@ -63,6 +63,7 @@ When you fix one, move it to the bottom section with the commit that fixed it.
 | [KI-47](#ki-47) | Low | **Fixed** | Blur behind the date menu and quick-toggle menu stuck out past their corners |
 | [KI-48](#ki-48) | Low | **Fixed** | Blur corners did not match the painted corners on the switchers, resize popup, GTK app menus and input-method popup |
 | [KI-49](#ki-49) | Medium | **Fixed** (`feature/save-look`, needs a live check) | `--reset` forgot only some choices, and three settings stayed live at their old value |
+| [KI-50](#ki-50) | High | **Fixed** (`feature/save-look`, needs a live check) | A retune that changed icons, cursor or font made GNOME Shell restart every extension, and could take the session down |
 
 ---
 
@@ -1416,6 +1417,51 @@ fills the same list (ARCHITECTURE §14).
 none of the 17 in `$C` and lands grain, button layout and cursor size on their
 defaults. A flagless run on an install that never chose them changes nothing.
 Not yet checked on a live desktop.
+
+---
+
+## KI-50
+
+**A retune that changed the login screen's look restarted every extension, and
+could take the session down** (fixed; 2026-12-04)
+
+**Symptom.** With the login screen set up, changing the accent, icons, cursor or
+font reloaded every extension one or more times within seconds: panel blur
+flashed, the clipboard extension started again. The maintainer's desktop froze
+for good at 15:49:30 on 2026-12-04, 14 s after the third such reload. That
+freeze left no core dump or kernel message, so it is not proven to be this bug.
+
+**Root cause.** Two parts, both in `lib/steps-gdm.sh`. (1) `gdm_look_apply_root`
+ran `dconf update` to rebuild `/etc/dconf/db/gdm`. That command rebuilds every
+database in `/etc/dconf/db` and emits `WritabilityNotify "/"` for each one. Where
+the user profile names a system database (`system-db:local`, as on CachyOS),
+every running program then re-reads all its settings, and
+`extensionSystem.js` answers `writable-changed` on `enabled-extensions` and on
+`disabled-extensions` by disabling and enabling all extensions, once for each
+key. (2) `sync_gdm_look_if_installed` restarted `aura-glass-gdm-sync.service` and
+ran `--once` before it synced the look itself. Both compare the `gdm-look` memo
+when they start, found the old one, and copied the same icon packs and font at
+the same time: each removed the other's `.aura-glass-tmp` directory ("mv: cannot
+stat"), and two `dconf update` runs landed in the same 2 ms.
+
+**Reproduction.** A headless GNOME Shell 51.2 with its own `HOME`, session bus,
+system bus and the maintainer's extensions, going through accent changes,
+`--undo-look` and `--load-look`. 40 runs without the broadcast: no extension
+restart, slowest ping 11 ms. The same runs with the broadcast `dconf update`
+sends: every extension restarted each time, and the shell aborted during the
+second run in `g_time_zone_ref` (a `GnomeWallClock` used after it was freed,
+inside a settings-changed handler). That bug is upstream. This project only has
+to stop causing the broadcast.
+
+**Fix.** `compile_gdm_dconf` runs `dconf compile` on the login screen's database
+alone. The file is byte-identical to what `dconf update` writes, and no signal is
+sent. The greeter reads it when it starts. The look is now synced before the unit
+restarts, so the other two find a matching memo. `tools/check-gdm-perms.sh`
+checks both.
+
+**Verify.** Change the accent on an install with `--gdm`. `journalctl -b
+_COMM=sudo` shows `dconf compile` once and no `dconf update`, and no extension
+logs a restart.
 
 ---
 
