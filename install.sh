@@ -182,6 +182,7 @@ DEPS_ONLY=0
 WANT_GUI=1
 WANT_WINDOW_MENU=1
 TOP_BAR_ICON=""        # empty = remembered choice, then shown
+GAME_MODE_BUTTON=""    # empty = remembered choice, then on
 WANT_UPDATE_CHECK=1
 UPDATE_CHECK_EXPLICIT=""
 UPDATE_CHANNEL=""
@@ -425,6 +426,17 @@ ${C_BLD}aura-glass${C_OFF} — a fluid frosted-glass desktop for GNOME 48-51
                       switches the adaptive profile, so that moves to
                       aura-glass-adaptive profile while it is hidden
     --top-bar-icon    bring the icon back (default)
+    --game-mode-button
+                      show a gamepad button in Quick Settings that logs out and
+                      opens the installed gamescope session after a 5-second
+                      countdown (default). It needs gamescope and a gamescope session,
+                      and it is left out under GDM automatic login unless a
+                      switch-to-gamescope command is in ~/.local/bin (that
+                      runs instead, with GAME_MODE_CONFIRMED=1). The Helper
+                      needs a full install and a new login before it can
+                      show it
+    --no-game-mode-button
+                      leave the button out
     --no-update-check skip the daily check for a newer release. The check asks
                       the git remote for its tags and notifies once per release;
                       it never installs anything on its own
@@ -639,6 +651,8 @@ parse_flags() {
         --no-window-menu) WANT_WINDOW_MENU=0; WINDOW_MENU_EXPLICIT=1; EXPLICIT_FLAGS=1; shift ;;
         --top-bar-icon)    TOP_BAR_ICON=1; EXPLICIT_FLAGS=1; shift ;;
         --no-top-bar-icon) TOP_BAR_ICON=0; EXPLICIT_FLAGS=1; shift ;;
+        --game-mode-button)    GAME_MODE_BUTTON=1; EXPLICIT_FLAGS=1; shift ;;
+        --no-game-mode-button) GAME_MODE_BUTTON=0; EXPLICIT_FLAGS=1; shift ;;
         --update-check)  WANT_UPDATE_CHECK=1; UPDATE_CHECK_EXPLICIT=1; EXPLICIT_FLAGS=1; shift ;;
         --no-update-check) WANT_UPDATE_CHECK=0; UPDATE_CHECK_EXPLICIT=1; EXPLICIT_FLAGS=1; shift ;;
         --update-channel)

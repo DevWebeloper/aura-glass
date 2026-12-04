@@ -27,6 +27,9 @@
  * And it starts keyboard focus on Log Out in the log out dialog, where stock
  * GNOME starts it on Cancel (_hookEndSessionDialog).
  *
+ * And it puts a game mode button in Quick Settings on machines with a
+ * gamescope session installed (_syncGameModeButton).
+ *
  * It stays installed and enabled in every mode, Performance included.
  */
 
@@ -40,11 +43,14 @@ import Shell from 'gi://Shell';
 import St from 'gi://St';
 
 import {BoxPointer, POPUP_ANIMATION_TIME} from 'resource:///org/gnome/shell/ui/boxpointer.js';
+import * as Dialog from 'resource:///org/gnome/shell/ui/dialog.js';
 import * as DND from 'resource:///org/gnome/shell/ui/dnd.js';
 import {EndSessionDialog} from 'resource:///org/gnome/shell/ui/endSessionDialog.js';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
+import {ModalDialog} from 'resource:///org/gnome/shell/ui/modalDialog.js';
 import * as PanelMenu from 'resource:///org/gnome/shell/ui/panelMenu.js';
 import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
+import {QuickSettingsItem} from 'resource:///org/gnome/shell/ui/quickSettings.js';
 import {WindowMenu} from 'resource:///org/gnome/shell/ui/windowMenu.js';
 import {ThumbnailsBox} from 'resource:///org/gnome/shell/ui/workspaceThumbnail.js';
 import {TilePreview} from 'resource:///org/gnome/shell/ui/windowManager.js';
@@ -70,6 +76,22 @@ const APP_ICON = `${SELF_WM_CLASS}-symbolic`;
 // apply_top_bar_icon in lib/steps-dconf.sh writes this: '0' hides the indicator,
 // and anything else, a missing file included, shows it.
 const TOP_BAR_ICON_FILE = 'top-bar-icon';
+
+// apply_game_mode_button in lib/steps-dconf.sh writes this: '0' leaves the
+// game mode button out of Quick Settings. Anything else, a missing file
+// included, shows it where a gamescope session is installed.
+const GAME_MODE_FILE = 'game-mode-button';
+// Where login screens look for Wayland sessions, and where GDM keeps its
+// automatic login (Debian and Ubuntu call it gdm3). Same lists as
+// game_mode_state() in gui/aura_glass_settings.py.
+const WAYLAND_SESSION_DIRS = ['/usr/local/share/wayland-sessions', '/usr/share/wayland-sessions'];
+const GDM_CONF_FILES = ['/etc/gdm/custom.conf', '/etc/gdm3/custom.conf', '/etc/gdm3/daemon.conf'];
+// The shell builds its Quick Settings items asynchronously, after extensions
+// may already be enabled, so the row is asked for again until it is there.
+const GAME_MODE_RETRY_MS = 500;
+const GAME_MODE_TRIES = 30;
+// The switch closes every open app, so it counts down where it can be cancelled.
+const GAME_MODE_COUNTDOWN_S = 5;
 
 // How far into a thumbnail, from each side, a held window means "a new workspace
 // here" rather than "this workspace". GNOME's 10px gave a quarter of an 81px
@@ -253,6 +275,51 @@ function readState(...parts) {
     } catch (error) {
         return '';
     }
+}
+
+// The id of the installed gamescope session, or '' without one. CachyOS and
+// Nobara name it gamescope-session, ChimeraOS and Bazzite gamescope-session-steam;
+// sorting puts the plain name first.
+function gamescopeSession() {
+    if (!GLib.find_program_in_path('gamescope'))
+        return '';
+    const ids = [];
+    for (const path of WAYLAND_SESSION_DIRS) {
+        try {
+            const files = Gio.File.new_for_path(path).enumerate_children(
+                'standard::name', Gio.FileQueryInfoFlags.NONE, null);
+            for (let info = files.next_file(null); info; info = files.next_file(null)) {
+                const match = /^(gamescope.*)\.desktop$/.exec(info.get_name());
+                if (match)
+                    ids.push(match[1]);
+            }
+            files.close(null);
+        } catch (error) {
+            // No such directory
+        }
+    }
+    return ids.sort()[0] ?? '';
+}
+
+// A switch-to-gamescope command of the user's own knows how their machine gets
+// there and back, so it wins. Only the one in $HOME: a nested preview shell has
+// a fixture $HOME without it, and must not log the desktop out.
+function gameModeCommand() {
+    const command = GLib.build_filenamev([
+        GLib.get_home_dir(), '.local', 'bin', 'switch-to-gamescope']);
+    return GLib.file_test(command, GLib.FileTest.IS_EXECUTABLE) ? command : '';
+}
+
+function gdmLogsInAutomatically() {
+    return GDM_CONF_FILES.some(path => {
+        try {
+            const [, bytes] = GLib.file_get_contents(path);
+            return /^\s*AutomaticLoginEnable\s*=\s*(true|1)\s*$/mi.test(
+                new TextDecoder().decode(bytes));
+        } catch (error) {
+            return false;
+        }
+    });
 }
 
 // Mirrors Blur My Shell's own components/applications/window_rules.js wildcard_to_regex:
@@ -472,6 +539,7 @@ export default class AuraGlassBlurExtension extends Extension {
 
         this._hookDropTargets();
         this._buildPanelMenu();
+        this._syncGameModeButton();
         this._hookWhiteIcons();
         this._initOpacityMonitor();
         this._loadOverrideSheet();
@@ -912,6 +980,9 @@ export default class AuraGlassBlurExtension extends Extension {
 
         this._unhookWindowMenu();
         this._unhookEndSessionDialog();
+        this._removeGameModeButton();
+        this._gameModeDialog?.destroy();
+        this._forgetGameModeLogout();
         this._settings = null;
 
         if (this._focusWindowId) {
@@ -1180,6 +1251,201 @@ export default class AuraGlassBlurExtension extends Extension {
         if (!shown)
             this._indicator.menu.close();
         this._indicator.container.visible = shown;
+    }
+
+    // ---- Game mode button in Quick Settings --------------------------------
+
+    // Between Settings and Lock, in the row GNOME keeps its own round buttons in.
+    // Without a command of the user's own, the way back from game mode is the
+    // login screen. Automatic login skips that and would open game mode again
+    // every time, with no way out, so there the button stays away.
+    _syncGameModeButton() {
+        const session = readState(GAME_MODE_FILE) === '0' ? '' : gamescopeSession();
+        if (!session || (!gameModeCommand() && gdmLogsInAutomatically())) {
+            this._removeGameModeButton();
+            return;
+        }
+        if (this._gameModeButton || this._gameModeTimer)
+            return;
+        if (this._addGameModeButton())
+            return;
+        let tries = 0;
+        this._gameModeTimer = GLib.timeout_add(GLib.PRIORITY_DEFAULT,
+            GAME_MODE_RETRY_MS, () => {
+                if (!this._addGameModeButton() && ++tries < GAME_MODE_TRIES)
+                    return GLib.SOURCE_CONTINUE;
+                this._gameModeTimer = 0;
+                return GLib.SOURCE_REMOVE;
+            });
+    }
+
+    _addGameModeButton() {
+        const row = Main.panel.statusArea.quickSettings?._system?._systemItem?.child;
+        if (!row)
+            return false;
+        const button = new QuickSettingsItem({
+            style_class: 'icon-button',
+            can_focus: true,
+            icon_name: 'input-gaming-symbolic',
+            accessible_name: _('Switch to Game Mode'),
+        });
+        button.connect('clicked', () => {
+            Main.overview.hide();
+            Main.panel.closeQuickSettings();
+            this._askGameMode();
+        });
+        // Something else can destroy the row under us.
+        button.connect('destroy', () => {
+            this._gameModeButton = null;
+        });
+        // Lock and power are the last two.
+        row.insert_child_at_index(button, Math.max(0, row.get_n_children() - 2));
+        this._gameModeButton = button;
+        return true;
+    }
+
+    _removeGameModeButton() {
+        if (this._gameModeTimer) {
+            GLib.source_remove(this._gameModeTimer);
+            this._gameModeTimer = 0;
+        }
+        this._gameModeButton?.destroy();
+        this._gameModeButton = null;
+    }
+
+    // Counts down, then switches. Cancel and Escape stop it, and so does
+    // disable(), which a screen lock calls: nothing logs out behind the lock.
+    _askGameMode() {
+        if (this._gameModeDialog)
+            return;
+        const dialog = new ModalDialog();
+        const content = new Dialog.MessageDialogContent({title: _('Switch to Game Mode?')});
+        dialog.contentLayout.add_child(content);
+
+        const end = GLib.get_monotonic_time() + GAME_MODE_COUNTDOWN_S * GLib.USEC_PER_SEC;
+        const describe = seconds => {
+            content.description = seconds === 1
+                ? _('You will be logged out in 1 second. Open apps will close, so save your work first.')
+                : _('You will be logged out in %d seconds. Open apps will close, so save your work first.')
+                    .replace('%d', seconds);
+        };
+        const finish = confirmed => {
+            if (this._gameModeDialog !== dialog)
+                return;
+            this._forgetGameModeDialog();
+            dialog.close();
+            if (confirmed)
+                this._switchToGameMode();
+        };
+        dialog.setButtons([
+            {label: _('Cancel'), action: () => finish(false), key: Clutter.KEY_Escape},
+            {label: _('Switch Now'), action: () => finish(true), default: true},
+        ]);
+        dialog.connect('destroy', () => {
+            if (this._gameModeDialog === dialog)
+                this._forgetGameModeDialog();
+        });
+
+        describe(GAME_MODE_COUNTDOWN_S);
+        if (!dialog.open()) {
+            dialog.destroy();
+            return;
+        }
+        this._gameModeDialog = dialog;
+        this._gameModeCountdown = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, 1, () => {
+            const left = Math.round((end - GLib.get_monotonic_time()) / GLib.USEC_PER_SEC);
+            if (left > 0) {
+                describe(left);
+                return GLib.SOURCE_CONTINUE;
+            }
+            this._gameModeCountdown = 0;
+            finish(true);
+            return GLib.SOURCE_REMOVE;
+        });
+    }
+
+    _forgetGameModeDialog() {
+        if (this._gameModeCountdown)
+            GLib.source_remove(this._gameModeCountdown);
+        this._gameModeCountdown = 0;
+        this._gameModeDialog = null;
+    }
+
+    _switchToGameMode() {
+        const command = gameModeCommand();
+        if (command) {
+            try {
+                const launcher = new Gio.SubprocessLauncher({
+                    flags: Gio.SubprocessFlags.STDOUT_SILENCE | Gio.SubprocessFlags.STDERR_SILENCE,
+                });
+                // For a command that asks for itself: the countdown already has.
+                launcher.setenv('GAME_MODE_CONFIRMED', '1', true);
+                launcher.spawnv([command]);
+            } catch (error) {
+                this._gameModeFailed(error);
+            }
+            return;
+        }
+        this._logOutToGameMode().catch(error => this._gameModeFailed(error));
+    }
+
+    _gameModeFailed(error) {
+        Main.notifyError(_('Could not switch to game mode'), error.message);
+    }
+
+    // The login screen opens the session saved here. An app can still hold the
+    // log-out up, and GNOME then asks; cancelled there, or failed, the session
+    // saved before goes back, so the next login is not game mode by surprise.
+    async _logOutToGameMode() {
+        const session = gamescopeSession();
+        if (!session)
+            return;
+        const user = `/org/freedesktop/Accounts/User${new Gio.Credentials().get_unix_user()}`;
+        const accounts = (iface, method, args) => new Promise((resolve, reject) => {
+            Gio.DBus.system.call('org.freedesktop.Accounts', user, iface, method, args,
+                null, Gio.DBusCallFlags.NONE, -1, null, (bus, result) => {
+                    try {
+                        resolve(bus.call_finish(result));
+                    } catch (error) {
+                        reject(error);
+                    }
+                });
+        });
+        const save = id => accounts('org.freedesktop.Accounts.User', 'SetSession',
+            new GLib.Variant('(s)', [id]));
+
+        const reply = await accounts('org.freedesktop.DBus.Properties', 'Get',
+            new GLib.Variant('(ss)', ['org.freedesktop.Accounts.User', 'Session']));
+        const [before] = reply.recursiveUnpack();
+        await save(session);
+
+        this._forgetGameModeLogout();
+        const restore = () => {
+            this._forgetGameModeLogout();
+            save(before).catch(error =>
+                console.warn(`aura-glass: game mode session: ${error.message}`));
+        };
+        this._gameModeLogoutId = Gio.DBus.session.signal_subscribe(
+            null, 'org.gnome.SessionManager.EndSessionDialog', 'Canceled',
+            '/org/gnome/SessionManager/EndSessionDialog', null,
+            Gio.DBusSignalFlags.NONE, restore);
+        // 1: without GNOME's own question
+        Gio.DBus.session.call('org.gnome.SessionManager', '/org/gnome/SessionManager',
+            'org.gnome.SessionManager', 'Logout', new GLib.Variant('(u)', [1]),
+            null, Gio.DBusCallFlags.NONE, -1, null, (bus, result) => {
+                try {
+                    bus.call_finish(result);
+                } catch (error) {
+                    restore();
+                    this._gameModeFailed(error);
+                }
+            });
+    }
+
+    _forgetGameModeLogout() {
+        if (this._gameModeLogoutId)
+            Gio.DBus.session.signal_unsubscribe(this._gameModeLogoutId);
+        this._gameModeLogoutId = 0;
     }
 
     _refreshProfileState(statusOverride = null) {
@@ -1938,12 +2204,14 @@ export default class AuraGlassBlurExtension extends Extension {
                 const dir = Gio.File.new_for_path(configPath(...parts));
                 const monitor = dir.monitor_directory(Gio.FileMonitorFlags.WATCH_MOVES, null);
                 const id = monitor.connect('changed', (_mon, file, other, eventType) => {
-                    // --reset moves the memos away, and this is the one a
+                    // --reset moves the memos away, and these are the ones a
                     // missing file changes something live for: it means shown.
                     if (eventType === Gio.FileMonitorEvent.DELETED ||
                         eventType === Gio.FileMonitorEvent.MOVED_OUT) {
                         if (file?.get_basename() === TOP_BAR_ICON_FILE)
                             this._syncTopBarIcon();
+                        else if (file?.get_basename() === GAME_MODE_FILE)
+                            this._syncGameModeButton();
                         return;
                     }
                     if (eventType !== Gio.FileMonitorEvent.CHANGES_DONE_HINT &&
@@ -1962,6 +2230,8 @@ export default class AuraGlassBlurExtension extends Extension {
                         this._syncWindowMenu();
                     else if (name === TOP_BAR_ICON_FILE)
                         this._syncTopBarIcon();
+                    else if (name === GAME_MODE_FILE)
+                        this._syncGameModeButton();
                     else if (name === OVERRIDE_SHEET)
                         this._loadOverrideSheet();
                     else if (ANIMATION_SPEED_STATE_FILES.has(name))

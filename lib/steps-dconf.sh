@@ -325,6 +325,7 @@ load_dconf() {
     apply_smooth_animations
     apply_animation_speed
     apply_top_bar_icon
+    apply_game_mode_button
     apply_radius_dconf
     apply_glass_style
     apply_osd_device_name
@@ -1016,6 +1017,32 @@ apply_top_bar_icon() {
         ok "the Aura Glass icon shows in the top bar (remembered for later runs)"
     else
         ok "the Aura Glass icon is hidden from the top bar (remembered for later runs): switch the adaptive profile with aura-glass-adaptive profile"
+    fi
+}
+
+# --game-mode-button / --no-game-mode-button: whether the Aura Glass Helper puts
+# a gamepad button in Quick Settings that switches to the gamescope session. A
+# memo and nothing else: the Helper reads it live through its config monitor
+# (_syncGameModeButton in its extension.js), so Apply needs no reload. Written
+# only when a flag chose it, because a missing memo already means on. The
+# warning is only a hint: the Helper re-checks for gamescope every time, so the
+# button shows up by itself once the session is installed.
+apply_game_mode_button() {
+    [ -n "${GAME_MODE_BUTTON:-}" ] || return 0
+    if remembering; then
+        mkdir -p "$CONF_DIR"
+        printf '%s\n' "$GAME_MODE_BUTTON" > "$CONF_DIR/game-mode-button"
+    fi
+    if [ "$GAME_MODE_BUTTON" = 1 ]; then
+        ok "the game mode button is on (remembered for later runs)"
+        local session=""
+        compgen -G '/usr/local/share/wayland-sessions/gamescope*.desktop' >/dev/null && session=1
+        compgen -G '/usr/share/wayland-sessions/gamescope*.desktop' >/dev/null && session=1
+        if [ -z "$session" ] || ! command -v gamescope >/dev/null 2>&1; then
+            warn "no gamescope session found: the button appears once gamescope and a gamescope session are installed"
+        fi
+    else
+        ok "the game mode button is off (remembered for later runs)"
     fi
 }
 

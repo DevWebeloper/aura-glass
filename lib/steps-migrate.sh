@@ -334,7 +334,7 @@ RESET_MEMOS=(
     notification-opacity blur-strength popup-brightness window-brightness grain
     glass-style liquid-windows fullscreen-blur maximized-blur smooth-animations
     window-animation-speed notification-animation-speed menu-animation-speed
-    top-bar-icon
+    top-bar-icon game-mode-button
     titlebutton-style quick-settings-size window-buttons
     window-blur app-blur-scope app-blur-allow app-blur-block
     popup-blur notification-blur

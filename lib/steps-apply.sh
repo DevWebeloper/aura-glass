@@ -57,6 +57,7 @@ run_incremental_apply() {
             smooth-animations) apply_smooth_animations ;;
             animation-speed) apply_animation_speed ;;
             top-bar-icon) apply_top_bar_icon ;;
+            game-mode-button) apply_game_mode_button ;;
             glass-style) apply_glass_style ;;
             adaptive-blur)
                 apply_adaptive_blur "$ADAPTIVE_BLUR"
