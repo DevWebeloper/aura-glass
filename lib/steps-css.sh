@@ -729,6 +729,34 @@ install_window_control_style() {
     fi
 }
 
+# The compact Quick Settings sheet. Same shape as the titlebar-button look
+# above: un-prefixed, so it is installed or removed rather than switched on at
+# read time, and aura-glass-apply splices it last when it finds it. "normal" is
+# the numbered sheets' own spacing and adds nothing.
+install_quick_settings_size() {
+    local want="${QUICK_SETTINGS_SIZE:-}" memo="$CONF_DIR/quick-settings-size"
+    if [ -z "$want" ] && [ -f "$memo" ]; then
+        want="$(cat "$memo" 2>/dev/null || true)"
+    fi
+    [ -n "$want" ] || want="normal"
+
+    case "$want" in
+        compact)
+            run install -Dm644 "$REPO_ROOT/css/shell-quick-settings-compact.css" \
+                               "$CONF_DIR/shell-quick-settings-compact.css"
+            ;;
+        normal) run rm -f "$CONF_DIR/shell-quick-settings-compact.css" ;;
+        *) warn "unknown --quick-settings-size '$want' — leaving it at normal"
+           want="normal"
+           run rm -f "$CONF_DIR/shell-quick-settings-compact.css" ;;
+    esac
+
+    if remembering && [ -n "${QUICK_SETTINGS_SIZE:-}" ]; then
+        mkdir -p "$CONF_DIR"
+        printf '%s\n' "$want" > "$memo"
+    fi
+}
+
 # The per-screen sheet: the density correction and the top bar's pixel snapping,
 # both measured from the primary display. Its own function because it has two
 # callers: install_css, and --refresh-display when the layout changes under a
@@ -846,6 +874,7 @@ install_css() {
     fi
     install_transparency_css
     install_window_control_style
+    install_quick_settings_size
     # Over the shell sheets this step has just laid down, and after the solid
     # and popup ones are decided, so whichever set is installed is the set that
     # gets the colour.

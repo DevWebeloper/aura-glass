@@ -180,6 +180,8 @@ def check_classes(env):
         ("--no-popup-blur",): ["css", "popup-blur"],
         ("--no-window-blur",): ["css", "app-blur", "app-opacity"],
         ("--glass-style", "liquid"): ["glass-style"],
+        ("--quick-settings-size", "compact"): ["css"],
+        ("--quick-settings-size=normal",): ["css"],
         # A mode switch moves every setting at once; it stays the whole retune.
         ("--glass-mode", "performance"): ["full"],
     }
@@ -449,6 +451,7 @@ def check_equivalence(temp, home, stubs):
         ("--no-window-blur",),
         ("--gtk-apps-blur",),
         ("--glass-style", "liquid"),
+        ("--quick-settings-size", "compact"),
         ("--liquid-windows",),
         ("--no-update-check",),
         ("--no-window-menu",),
@@ -489,6 +492,48 @@ def check_equivalence(temp, home, stubs):
     assert not failures, "narrow Apply is not the retune:\n  " + "\n  ".join(failures)
 
 
+def check_quick_settings_size(temp, home, stubs):
+    """The compact sheet is present exactly when compact is the answer."""
+    work = os.path.join(temp, "quick-settings")
+    shutil.copytree(home, work, symlinks=True)
+    env = environ(work, stubs)
+    conf = os.path.join(work, ".config/aura-glass")
+    sheet = os.path.join(conf, "shell-quick-settings-compact.css")
+    memo = os.path.join(conf, "quick-settings-size")
+    theme = os.path.join(work, ".themes/Aura-Glass/gnome-shell/gnome-shell.css")
+
+    def retune(*flags):
+        done = run(env, "--settings-only", "--yes", *flags)
+        assert done.returncode == 0, (flags, done.stdout, done.stderr)
+
+    def spliced():
+        with open(theme, encoding="utf-8") as stream:
+            return "--quick-settings-size compact" in stream.read()
+
+    retune()
+    assert not os.path.exists(sheet) and not os.path.exists(memo), \
+        "a run that never mentioned the size must not install the sheet or write a memo"
+    retune("--quick-settings-size", "compact")
+    assert os.path.exists(sheet) and spliced(), "compact installs and splices the sheet"
+    with open(memo, encoding="utf-8") as stream:
+        assert stream.read().strip() == "compact"
+    retune()
+    assert os.path.exists(sheet) and spliced(), "a flagless re-run keeps compact"
+    retune("--quick-settings-size=normal")
+    assert not os.path.exists(sheet) and not spliced(), \
+        "back to normal removes the sheet from the conf dir and from the theme"
+    with open(memo, encoding="utf-8") as stream:
+        assert stream.read().strip() == "normal"
+    with open(memo, "w", encoding="utf-8") as stream:
+        stream.write("bogus\n")
+    retune()
+    assert not os.path.exists(sheet) and not spliced(), "an unknown memo means normal"
+    with open(memo, encoding="utf-8") as stream:
+        assert stream.read().strip() == "bogus", "a memo is only written for a typed flag"
+    bad = run(env, "--settings-only", "--yes", "--quick-settings-size", "huge")
+    assert bad.returncode != 0, "an unknown typed value must be refused"
+
+
 def main():
     with tempfile.TemporaryDirectory() as temp:
         home, stubs = fixture(temp)
@@ -501,6 +546,9 @@ def main():
     with tempfile.TemporaryDirectory() as temp:
         home, stubs = fixture(temp)
         check_equivalence(temp, home, stubs)
+    with tempfile.TemporaryDirectory() as temp:
+        home, stubs = fixture(temp)
+        check_quick_settings_size(temp, home, stubs)
     print("check-incremental-apply: OK")
 
 

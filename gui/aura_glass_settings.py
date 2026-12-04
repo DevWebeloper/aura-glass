@@ -574,6 +574,19 @@ TITLEBUTTON_STYLES = [
      "No circle, the icon lights up"),
 ]
 
+# Quick Settings panel spacing — this project's own CSS (the un-prefixed
+# shell-quick-settings-compact.css), so like the style above it always has a
+# value: "normal" is what the numbered sheets already ship. Install-side:
+# install_quick_settings_size in lib/steps-css.sh. Both options carry the same
+# subtitle because _sync_subtitle writes the selected option's one into the
+# row, and the sentence is about the choice, not about either answer.
+QUICK_SETTINGS_SIZES = [
+    ("normal", "Normal",
+     "Compact uses less space around and between the tiles"),
+    ("compact", "Compact",
+     "Compact uses less space around and between the tiles"),
+]
+
 # The material on the glass. Install-side: apply_glass_style in
 # lib/steps-dconf.sh, whose comment says which surfaces each style reaches, why
 # liquid stays off the top bar and why it makes the dock's blur static.
@@ -617,6 +630,7 @@ CONTEXTUAL_CHOICE_METADATA = {
     "cursors": {"enabled_when": "available"},
     "window_buttons": {"enabled_when": "available"},
     "titlebutton_style": {"enabled_when": "available"},
+    "quick_settings_size": {"enabled_when": "available"},
     "glass_style": {"enabled_when": "available"},
 }
 
@@ -682,6 +696,7 @@ SEARCH_INDEX = {
                   "window buttons", "colloid", "reversal", "hatter",
                   "mactahoe", "aosp", "traffic lights", "button style",
                   "close button", "tray", "indicator", "top bar icon",
+                  "quick settings", "quick settings size", "compact",
                   "volume", "device name", "speaker", "osd", "popup design",
                   "capsule", "tab"],
     "radius": ["corner", "rounding", "square", "rounded", "pill"],
@@ -713,7 +728,8 @@ SEARCH_TABS = {
                   "hatter", "mactahoe", "aosp"],
         "bars": ["titlebar", "window buttons", "traffic lights",
                  "button style", "close button", "tray", "indicator",
-                 "top bar icon"],
+                 "top bar icon", "quick settings", "quick settings size",
+                 "compact"],
     },
     "apps": {
         "apps": ["allow", "block", "per-app", "whitelist", "blacklist",
@@ -742,6 +758,7 @@ FLAG_LABELS = {
     "--font": ("appearance", "Interface font"),
     "--window-buttons": ("appearance", "Titlebar buttons"),
     "--titlebar-button-style": ("appearance", "Titlebar button style"),
+    "--quick-settings-size": ("appearance", "Quick Settings size"),
     "--glass-style": ("glass", "Glass style"),
     "--liquid-windows": ("glass", "Glass style behind app windows"),
     "--no-liquid-windows": ("glass", "Glass style behind app windows"),
@@ -3240,6 +3257,12 @@ class Settings:
         if self.titlebutton_style not in [s[0] for s in TITLEBUTTON_STYLES]:
             self.titlebutton_style = "minimal"
 
+        # A top-level memo in no mode drawer: the sheet is installed or not,
+        # whichever glass mode is on, as install_quick_settings_size has it.
+        self.quick_settings_size = read_memo("quick-settings-size", "normal") or "normal"
+        if self.quick_settings_size not in [q[0] for q in QUICK_SETTINGS_SIZES]:
+            self.quick_settings_size = "normal"
+
         # A top-level memo, not a drawer field: Performance has no blur for a
         # style to shape, so there is nothing for a second copy to hold.
         self.glass_style = read_memo("glass-style", "frosted") or "frosted"
@@ -3482,6 +3505,8 @@ class Settings:
             args += ["--window-buttons", self.window_buttons]
         if self.titlebutton_style != other.titlebutton_style:
             args += ["--titlebar-button-style", self.titlebutton_style]
+        if self.quick_settings_size != other.quick_settings_size:
+            args += ["--quick-settings-size", self.quick_settings_size]
         if self.glass_style != other.glass_style:
             args += ["--glass-style", self.glass_style]
         if self.liquid_windows != other.liquid_windows:
@@ -5907,6 +5932,10 @@ class Window(Adw.ApplicationWindow):
         self._top_bar_icon_row.connect("notify::active", self._on_changed,
                                        "top_bar_icon")
         top_bar.add(self._top_bar_icon_row)
+        self._quick_settings_size_row = self._combo(
+            "Quick Settings size", "", QUICK_SETTINGS_SIZES,
+            self._applied.quick_settings_size, "quick_settings_size")
+        top_bar.add(self._quick_settings_size_row)
         page.add(top_bar)
 
         return self._tab_stack("appearance", [
@@ -9287,6 +9316,8 @@ class Window(Adw.ApplicationWindow):
             self._window_buttons_row.get_selected()]
         s.titlebutton_style = self._titlebutton_style_row._ids[
             self._titlebutton_style_row.get_selected()]
+        s.quick_settings_size = self._quick_settings_size_row._ids[
+            self._quick_settings_size_row.get_selected()]
         s.glass_style = self._glass_style_row._ids[
             self._glass_style_row.get_selected()]
         s.liquid_windows = self._liquid_windows_row.get_active()
@@ -9582,6 +9613,9 @@ class Window(Adw.ApplicationWindow):
         self._refill_contextual_choice(
             self._titlebutton_style_row, TITLEBUTTON_STYLES,
             self._applied.titlebutton_style, "titlebutton_style")
+        self._refill_contextual_choice(
+            self._quick_settings_size_row, QUICK_SETTINGS_SIZES,
+            self._applied.quick_settings_size, "quick_settings_size")
         self._refill_contextual_choice(
             self._glass_style_row, GLASS_STYLES,
             self._applied.glass_style, "glass_style")

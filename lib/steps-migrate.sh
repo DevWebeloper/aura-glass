@@ -335,7 +335,7 @@ RESET_MEMOS=(
     glass-style liquid-windows fullscreen-blur maximized-blur smooth-animations
     window-animation-speed notification-animation-speed menu-animation-speed
     top-bar-icon
-    titlebutton-style window-buttons
+    titlebutton-style quick-settings-size window-buttons
     window-blur app-blur-scope app-blur-allow app-blur-block
     popup-blur notification-blur
     adaptive-profile adaptive-fullscreen-apps

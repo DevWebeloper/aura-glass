@@ -77,6 +77,7 @@ def state(**kw):
     s.font = kw.get("font", "system")
     s.window_buttons = kw.get("window_buttons", "")
     s.titlebutton_style = kw.get("titlebutton_style", "minimal")
+    s.quick_settings_size = kw.get("quick_settings_size", "normal")
     s.glass_style = kw.get("glass_style", "frosted")
     s.liquid_windows = kw.get("liquid_windows", False)
     s.fullscreen_blur = kw.get("fullscreen_blur", False)
@@ -404,6 +405,21 @@ CASES = [
     ("titlebar button style back to minimal",
      state(titlebutton_style="material"), FROSTED,
      ["--titlebar-button-style", "minimal"]),
+
+    # Same shape as the style above: always has a value, so going back to
+    # normal still sends a flag.
+    ("quick settings size to compact", FROSTED,
+     state(quick_settings_size="compact"),
+     ["--quick-settings-size", "compact"]),
+
+    ("quick settings size back to normal",
+     state(quick_settings_size="compact"), FROSTED,
+     ["--quick-settings-size", "normal"]),
+
+    ("quick settings size in Performance, a top-level memo", PERFORMANCE,
+     state(glass_mode="performance", blur=False, transparency="1.00",
+           scope="none", popup_blur=False, quick_settings_size="compact"),
+     ["--quick-settings-size", "compact"]),
 
     ("glass style to liquid", FROSTED, state(glass_style="liquid"),
      ["--glass-style", "liquid"]),
@@ -899,6 +915,25 @@ with tempfile.TemporaryDirectory() as conf:
         if gui.read_grain_memo() != percent:
             failures.append("grain round trip: %d%% sent as %s read back as %d%%"
                             % (percent, flag, gui.read_grain_memo()))
+gui.CONF_DIR = saved_conf
+
+# A top-level memo with the installer's own default: missing, empty or a value
+# install_quick_settings_size would call normal all read as normal, and what
+# the window sends reads back as the same choice.
+with tempfile.TemporaryDirectory() as conf:
+    gui.CONF_DIR = conf
+    for text, want in (("compact", "compact"), ("normal", "normal"),
+                       ("", "normal"), ("huge", "normal")):
+        with open(os.path.join(conf, "quick-settings-size"), "w",
+                  encoding="utf-8") as fh:
+            fh.write(text + "\n")
+        got = gui.Settings().quick_settings_size
+        if got != want:
+            failures.append("quick settings size memo %r: read %r, want %r"
+                            % (text, got, want))
+    os.remove(os.path.join(conf, "quick-settings-size"))
+    if gui.Settings().quick_settings_size != "normal":
+        failures.append("quick settings size: a missing memo should read normal")
 gui.CONF_DIR = saved_conf
 
 if failures:

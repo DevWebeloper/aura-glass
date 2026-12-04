@@ -53,6 +53,7 @@ select_apply_actions() {
             # showing the blur while GTK apps still did.
             --app-transparency|--app-transparency=*|--no-app-transparency) _apply_add css; _apply_add app-opacity ;;
             --app-tint-color|--app-tint-color=*|--shell-tint-color|--shell-tint-color=*|--dock-tint-color|--dock-tint-color=*|--panel-tint-color|--panel-tint-color=*|--maximized-panel-tint-color|--maximized-panel-tint-color=*|--popup-opacity|--popup-opacity=*|--maximized-panel-brightness|--maximized-panel-brightness=*|--panel-height|--panel-height=*|--titlebar-button-style|--titlebar-button-style=*) _apply_add css ;;
+            --quick-settings-size|--quick-settings-size=*) _apply_add css ;;
             *) APPLY_FALLBACK_REASON="unclassified flag: $flag"; APPLY_ACTIONS=(full); return ;;
         esac
     done

@@ -16,6 +16,7 @@
 #   tools/preview.sh --transparency 0.85   translucent app windows at that level
 #   tools/preview.sh --tint 70             how much theme colour survives, vs black
 #   tools/preview.sh --style adwaita       titlebar buttons in an alternate style
+#   tools/preview.sh --quick-settings-size compact   the compact Quick Settings
 #
 # Every run is compared against the last accepted run of the same mode, and
 # reports what moved. tools/check-shots.py --accept adopts the current run as
@@ -76,6 +77,7 @@ SOLID=0
 TRANSPARENCY=""
 TINT=""
 STYLE="minimal"
+QS_SIZE="normal"
 GTK_APP="nautilus"
 
 while [ $# -gt 0 ]; do
@@ -87,6 +89,7 @@ while [ $# -gt 0 ]; do
         --transparency) TRANSPARENCY="$2"; shift 2 ;;
         --tint)     TINT="$2"; shift 2 ;;
         --style)    STYLE="$2"; shift 2 ;;
+        --quick-settings-size) QS_SIZE="$2"; shift 2 ;;
         --res)      RESOLUTION="$2"; shift 2 ;;
         -h|--help)  sed -n '2,35p' "$0" | sed 's/^# \?//'; exit 0 ;;
         *) echo "unknown option: $1" >&2; exit 2 ;;
@@ -168,6 +171,14 @@ STRIP
                      "$REPO_ROOT/css/gtk3-window-controls-flat.css" "$conf/" ;;
         minimal) ;;
         *) die "unknown --style '$STYLE' — pick minimal, adwaita, material or flat" ;;
+    esac
+
+    # Mirrors install_quick_settings_size: the compact sheet only when asked
+    # for, and "normal" is the numbered sheets' own spacing.
+    case "$QS_SIZE" in
+        compact) cp "$REPO_ROOT/css/shell-quick-settings-compact.css" "$conf/" ;;
+        normal) ;;
+        *) die "unknown --quick-settings-size '$QS_SIZE' — pick normal or compact" ;;
     esac
 
     # The same sheet and the same rescale the installer applies, so what gets

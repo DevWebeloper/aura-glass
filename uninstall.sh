@@ -529,6 +529,7 @@ run rm -f "$CONF_DIR/bms-ref" "$CONF_DIR/bms-source" \
           "$CONF_DIR/app-blur-block" \
           "$CONF_DIR/cursor-pack" \
           "$CONF_DIR/cursor-size" \
+          "$CONF_DIR/titlebutton-style" "$CONF_DIR/quick-settings-size" \
           "$CONF_DIR/adaptive-profile" "$CONF_DIR/adaptive-install" \
           "$CONF_DIR/adaptive-fullscreen-apps" \
           "$CONF_DIR/adaptive-performance/active" \

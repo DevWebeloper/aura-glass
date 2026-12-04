@@ -112,8 +112,8 @@ This is the mechanism everything else defends.
   what lets the preview and the adaptive worker call the real functions without
   changing what the next run resolves to.
 - **Some keys resolve at the point of use** rather than in the block:
-  `--window-buttons`, `--cursor-size`, `--titlebar-button-style` and
-  `--glass-style` read their
+  `--window-buttons`, `--cursor-size`, `--titlebar-button-style`,
+  `--quick-settings-size` and `--glass-style` read their
   memo inside their `apply_*`, so a run that dies early never records a value it
   didn't apply.
 
@@ -239,6 +239,9 @@ Three places decide a sheet's fate, and only one is a glob. That's why
 
 An optional sheet is **installed or deleted**, never switched on at read time.
 `aura-glass-apply` concatenates whatever it finds and can't know your flags.
+`shell-quick-settings-compact.css` is one: `install_quick_settings_size`
+installs it for `--quick-settings-size compact` and deletes it for `normal`,
+and `SHELL_SNIPPETS` lists it last so it wins over the numbered shell sheets.
 
 ### Rewriting installed copies (never `css/`)
 
