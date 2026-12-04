@@ -106,13 +106,28 @@ popover.menu modelbutton radio {
 .lockout-card,
 .question-layer,
 frame.background.dialog-overlay,
-frame.dialog-overlay,
-dialog > contents {
+frame.dialog-overlay {
   background-color: rgba(24, 25, 30, 0.98);
   background-image: none;
   border: 1px solid rgba(255, 255, 255, 0.08);
   border-radius: 16px;
   box-shadow: none;
+}
+
+/* An AdwDialog (every alert, About and in-window preferences dialog) is
+ * dialog > floating-sheet > sheet.background, or bottom-sheet in a narrow
+ * window. This was `dialog > contents`, a node libadwaita does not have, so
+ * the dialog kept the theme's own sheet.background, black at 0.92, and large
+ * text in the window behind it showed faintly through the question.
+ *
+ * Ground only: the sheet already has an outline and a corner of its own, and
+ * the card's border would be a second one inside it. Scoped to dialog because
+ * a plain AdwBottomSheet (a music player's bar) is a sheet.background too and
+ * is not a question.
+ */
+dialog sheet.background {
+  background-color: rgba(24, 25, 30, 0.98);
+  background-image: none;
 }
 
 /* A dialog that is its own window is not one of those cards.
