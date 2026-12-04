@@ -697,6 +697,7 @@ SEARCH_INDEX = {
                   "mactahoe", "aosp", "traffic lights", "button style",
                   "close button", "tray", "indicator", "top bar icon",
                   "quick settings", "quick settings size", "compact",
+                  "game mode", "gamescope", "gamepad",
                   "volume", "device name", "speaker", "osd", "popup design",
                   "capsule", "tab", "save", "load", "export", "import",
                   "undo", "look", "backup"],
@@ -731,7 +732,7 @@ SEARCH_TABS = {
         "bars": ["titlebar", "window buttons", "traffic lights",
                  "button style", "close button", "tray", "indicator",
                  "top bar icon", "quick settings", "quick settings size",
-                 "compact"],
+                 "compact", "game mode", "gamescope", "gamepad"],
     },
     "apps": {
         "apps": ["allow", "block", "per-app", "whitelist", "blacklist",
@@ -811,6 +812,8 @@ FLAG_LABELS = {
     "--no-window-menu": ("apps", "Blur This App in the window menu"),
     "--top-bar-icon": ("appearance", "Aura Glass icon in the top bar"),
     "--no-top-bar-icon": ("appearance", "Aura Glass icon in the top bar"),
+    "--game-mode-button": ("appearance", "Game mode button"),
+    "--no-game-mode-button": ("appearance", "Game mode button"),
 }
 
 # Each surface's own blur amount and brightness, in the Advanced group's words.
@@ -833,6 +836,7 @@ PLAN_ACTIONS = {
     "glass-style": "the tinted glass",
     "maximized-blur": "the maximized window blur",
     "top-bar-icon": "the top bar icon",
+    "game-mode-button": "the game mode button",
     "fullscreen-blur": "the fullscreen window blur",
     "osd-device-name": "the device name",
     "osd-style": "the volume and brightness popup",
@@ -1277,6 +1281,57 @@ def read_memo(name, default=""):
             return fh.read().strip()
     except OSError:
         return default
+
+
+# Where login screens look for Wayland sessions, and where GDM keeps its
+# automatic login (Debian and Ubuntu call it gdm3). The same lists as the
+# Helper's WAYLAND_SESSION_DIRS and GDM_CONF_FILES in its extension.js, which
+# tools/check-gui-flags.py compares.
+WAYLAND_SESSION_DIRS = ("/usr/local/share/wayland-sessions",
+                        "/usr/share/wayland-sessions")
+GDM_CONF_FILES = ("/etc/gdm/custom.conf", "/etc/gdm3/custom.conf",
+                  "/etc/gdm3/daemon.conf")
+GAME_MODE_COMMAND = os.path.expanduser("~/.local/bin/switch-to-gamescope")
+GAME_MODE_SUBTITLES = {
+    "ready": "A gamepad in Quick Settings that logs out and opens gamescope "
+             "after a 5-second countdown",
+    "missing": "Needs gamescope and a gamescope session installed",
+    "autologin": "Not with automatic login on: there would be no way back "
+                 "to GNOME",
+}
+
+
+def game_mode_state():
+    """Whether the Helper can show its game mode button: "ready", "missing"
+    (no gamescope or no gamescope session) or "autologin" (GDM logs in by
+    itself, so a switch would leave no way back to GNOME). The Helper's own
+    rules, in its gamescopeSession, gameModeCommand and gdmLogsInAutomatically:
+    a switch-to-gamescope command of the user's own knows its way back and
+    beats the autologin check."""
+    if not shutil.which("gamescope"):
+        return "missing"
+    session = False
+    for path in WAYLAND_SESSION_DIRS:
+        try:
+            names = os.listdir(path)
+        except OSError:
+            continue
+        if any(re.match(r"gamescope.*\.desktop$", name) for name in names):
+            session = True
+    if not session:
+        return "missing"
+    if os.access(GAME_MODE_COMMAND, os.X_OK):
+        return "ready"
+    for path in GDM_CONF_FILES:
+        try:
+            with open(path, encoding="utf-8", errors="replace") as fh:
+                text = fh.read()
+        except OSError:
+            continue
+        if re.search(r"^\s*AutomaticLoginEnable\s*=\s*(true|1)\s*$", text,
+                     re.I | re.M):
+            return "autologin"
+    return "ready"
 
 
 def gdm_present():
@@ -3341,6 +3396,12 @@ class Settings:
         # own reading of this memo, and the helper's.
         self.window_menu = read_memo("window-menu", "1") != "0"
         self.top_bar_icon = read_memo("top-bar-icon", "1") != "0"
+        # On unless turned off: the Helper leaves it out only for a 0. With no
+        # choice made, a machine that can't show it reads off, so the row isn't
+        # a dimmed "on".
+        memo = read_memo("game-mode-button")
+        self.game_mode_button = (memo != "0" if memo
+                                 else game_mode_state() == "ready")
         # Top-level, and out of bounds is the shipped 40, as
         # resolve_maximized_panel_brightness has it.
         try:
@@ -3585,6 +3646,9 @@ class Settings:
         if self.top_bar_icon != other.top_bar_icon:
             args.append("--top-bar-icon" if self.top_bar_icon
                         else "--no-top-bar-icon")
+        if self.game_mode_button != other.game_mode_button:
+            args.append("--game-mode-button" if self.game_mode_button
+                        else "--no-game-mode-button")
         if self.maximized_panel_brightness != other.maximized_panel_brightness:
             args += ["--maximized-panel-brightness",
                      str(self.maximized_panel_brightness)]
@@ -5993,6 +6057,17 @@ class Window(Adw.ApplicationWindow):
         self._top_bar_icon_row.connect("notify::active", self._on_changed,
                                        "top_bar_icon")
         top_bar.add(self._top_bar_icon_row)
+        self._game_mode_state = game_mode_state()
+        self._game_mode_button_row = Adw.SwitchRow(
+            title="Game mode button",
+            subtitle=GAME_MODE_SUBTITLES[self._game_mode_state],
+            active=self._applied.game_mode_button)
+        # Always able to switch off, whatever the machine looks like now.
+        self._game_mode_button_row.set_sensitive(
+            self._game_mode_state == "ready" or self._applied.game_mode_button)
+        self._game_mode_button_row.connect("notify::active", self._on_changed,
+                                           "game_mode_button")
+        top_bar.add(self._game_mode_button_row)
         self._quick_settings_size_row = self._combo(
             "Quick Settings size", "", QUICK_SETTINGS_SIZES,
             self._applied.quick_settings_size, "quick_settings_size")
@@ -9533,6 +9608,7 @@ class Window(Adw.ApplicationWindow):
         s.system_icons = self._system_icons_row._ids[self._system_icons_row.get_selected()]
         s.window_menu = self._window_menu_row.get_active()
         s.top_bar_icon = self._top_bar_icon_row.get_active()
+        s.game_mode_button = self._game_mode_button_row.get_active()
         s.maximized_panel_brightness = int(round(
             self._maximized_panel_scales["panel"].get_value()))
         s.smooth_animations = self._smooth_animations_row.get_active()
@@ -9830,6 +9906,7 @@ class Window(Adw.ApplicationWindow):
             self._system_icons_row._ids.index(self._applied.system_icons))
         self._window_menu_row.set_active(self._applied.window_menu)
         self._top_bar_icon_row.set_active(self._applied.top_bar_icon)
+        self._game_mode_button_row.set_active(self._applied.game_mode_button)
         self._maximized_panel_scales["panel"].set_value(
             self._applied.maximized_panel_brightness)
         self._smooth_animations_row.set_active(self._applied.smooth_animations)
