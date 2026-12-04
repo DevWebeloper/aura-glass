@@ -1,0 +1,522 @@
+diff --git a/lib/database/entryTracker.js b/lib/database/entryTracker.js
+index 4e2f1f2..b1ceeeb 100644
+--- a/lib/database/entryTracker.js
++++ b/lib/database/entryTracker.js
+@@ -4,6 +4,7 @@ import Gio from 'gi://Gio';
+ import { ItemType, getDefaultDatabaseFile } from '../common/constants.js';
+ import { DatabaseBackend } from '../common/settings.js';
+ import { getLinkImagePath } from '../misc/link.js';
++import { deleteSmallPreview } from '../ui/components/contentPreview.js';
+ import { GdaDatabase } from './gda.js';
+ import { JsonDatabase } from './json.js';
+ import { MemoryDatabase } from './memory.js';
+@@ -251,6 +252,9 @@ export class ClipboardEntryTracker {
+ 	}
+ 
+ 	async delete(entry) {
++		// A copied file stays where it is, only its preview goes
++		if (entry.type === ItemType.Image || entry.type === ItemType.File) deleteSmallPreview(this.ext, entry.content);
++
+ 		if (entry.type === ItemType.Image) {
+ 			// Delete image
+ 			try {
+@@ -267,6 +271,7 @@ export class ClipboardEntryTracker {
+ 			if (metadata.image) {
+ 				try {
+ 					const file = getLinkImagePath(this.ext, metadata.image);
++					if (file) deleteSmallPreview(this.ext, file.get_uri());
+ 					if (file?.query_exists(null)) {
+ 						file.delete(null);
+ 					}
+diff --git a/lib/ui/clipboardScrollContainer.js b/lib/ui/clipboardScrollContainer.js
+index ace28bb..3dad55a 100644
+--- a/lib/ui/clipboardScrollContainer.js
++++ b/lib/ui/clipboardScrollContainer.js
+@@ -1,4 +1,5 @@
+ import Clutter from 'gi://Clutter';
++import GLib from 'gi://GLib';
+ import St from 'gi://St';
+ 
+ import { __decorate } from '../../thirdparty/tslib.js';
+@@ -14,10 +15,20 @@ import { ClipboardItem } from './items/clipboardItem.js';
+ import { State, StatusItem } from './items/statusItem.js';
+ import { SearchChange } from './searchEntry.js';
+ 
++/**
++ * Cards shown when the dialog opens, and added each time the end of them comes
++ * near. Every visible card is styled, laid out and painted at each open, on
++ * screen or not, so a long history made the dialog slow to appear.
++ */
++const CARDS_PER_STEP = 15;
++
+ let ClipboardScrollContainer = class ClipboardScrollContainer extends St.BoxLayout {
+ 	_statusItem;
+ 	_lastFocus = null;
+ 	_lastQuery = null;
++	_limit = CARDS_PER_STEP;
++	_hasMore = false;
++	_showMoreId = 0;
+ 
+ 	constructor(ext) {
+ 		super({
+@@ -27,9 +38,57 @@ let ClipboardScrollContainer = class ClipboardScrollContainer extends St.BoxLayo
+ 		});
+ 		this._statusItem = new StatusItem(ext);
+ 		this.updateVisible();
++		this.connect('destroy', () => {
++			if (this._showMoreId) GLib.source_remove(this._showMoreId);
++			this._showMoreId = 0;
++		});
++	}
++
++	/**
++	 * Shows the first cards that match the search, at least up to the last focused one, and hides the others
++	 */
++	limitCards() {
++		const last = this._lastFocus;
++		let keep = last !== null && last.get_parent() === this && last.matches;
++		let n = 0;
++		this._hasMore = false;
++		for (const child of this.get_children()) {
++			if (!(child instanceof ClipboardItem)) continue;
++			const show = child.matches && (n < this._limit || keep);
++			if (show) n++;
++			else if (child.matches) this._hasMore = true;
++			if (child === last) keep = false;
++			if (child.visible !== show) child.visible = show;
++		}
++	}
++
++	showMore() {
++		if (!this._hasMore) return;
++		this._limit = Math.max(this._limit, get_n_visible_children(this)) + CARDS_PER_STEP;
++		this.updateVisible();
++	}
++
++	showAll() {
++		if (!this._hasMore) return;
++		this._limit = Infinity;
++		this.updateVisible();
++	}
++
++	// Idle, since the adjustments also change during a layout
++	queueShowMore() {
++		if (this._showMoreId || !this._hasMore || !this.mapped) return;
++		this._showMoreId = GLib.idle_add(GLib.PRIORITY_DEFAULT_IDLE, () => {
++			this._showMoreId = 0;
++			const horizontal = this.orientation === Clutter.Orientation.HORIZONTAL;
++			const { value, upper, page_size: page } = horizontal ? this.hadjustment : this.vadjustment;
++			if (this.mapped && page > 0 && value + 2 * page >= upper) this.showMore();
++			return GLib.SOURCE_REMOVE;
++		});
+ 	}
+ 
+ 	updateVisible() {
++		this.removePseudoclasses();
++		this.limitCards();
+ 		const n = get_n_visible_children(this);
+ 		if (n === 0) {
+ 			this.add_child(this._statusItem);
+@@ -60,6 +119,7 @@ let ClipboardScrollContainer = class ClipboardScrollContainer extends St.BoxLayo
+ 
+ 	nextFocus(child, animate = true) {
+ 		if (child.get_parent() !== this) return;
++		if (get_next_visible_sibling(child) === null) this.showMore();
+ 		const newFocus = get_next_visible_sibling(child) ?? get_previous_visible_sibling(child);
+ 		if (newFocus && newFocus !== this._statusItem) {
+ 			this.focusChild(newFocus, animate);
+@@ -224,9 +284,10 @@ let ClipboardScrollContainer = class ClipboardScrollContainer extends St.BoxLayo
+ 				const hasFocus = child.has_key_focus();
+ 				child.search(query);
+ 				if (hasFocus) focusChild = child;
+-				if (child.visible && firstVisible === null) firstVisible = child;
++				if (child.matches && firstVisible === null) firstVisible = child;
+ 			}
+ 		}
++		this._limit = CARDS_PER_STEP;
+ 		this.updateVisible();
+ 		if (focusChild && focusChild.visible) {
+ 			this.focusChild(focusChild, false);
+@@ -258,6 +319,7 @@ let ClipboardScrollContainer = class ClipboardScrollContainer extends St.BoxLayo
+ 		if (from?.get_parent() !== this) {
+ 			// If tab navigation is used, then focus on first or last child
+ 			if (direction === St.DirectionType.TAB_FORWARD || direction === St.DirectionType.TAB_BACKWARD) {
++				if (direction === St.DirectionType.TAB_BACKWARD) this.showAll();
+ 				this._lastFocus = null;
+ 				const child =
+ 					direction === St.DirectionType.TAB_BACKWARD
+@@ -283,6 +345,7 @@ let ClipboardScrollContainer = class ClipboardScrollContainer extends St.BoxLayo
+ 			this.scrollToChild(this._lastFocus);
+ 			return Clutter.EVENT_STOP;
+ 		}
++		if (from === get_last_visible_child(this)) this.showMore();
+ 		const first = get_first_visible_child(this);
+ 		const last = get_last_visible_child(this);
+ 		if (this.orientation === Clutter.Orientation.HORIZONTAL) {
+@@ -351,6 +414,8 @@ let ClipboardScrollContainer = class ClipboardScrollContainer extends St.BoxLayo
+ 		this._lastFocus = null;
+ 		this.hadjustment.value = 0;
+ 		this.vadjustment.value = 0;
++		this._limit = CARDS_PER_STEP;
++		this.updateVisible();
+ 		super.vfunc_map();
+ 	}
+ };
+diff --git a/lib/ui/clipboardScrollView.js b/lib/ui/clipboardScrollView.js
+index 494a12a..2ba26e5 100644
+--- a/lib/ui/clipboardScrollView.js
++++ b/lib/ui/clipboardScrollView.js
+@@ -33,6 +33,11 @@ let ClipboardScrollView = class ClipboardScrollView extends St.ScrollView {
+ 		this.ext = ext;
+ 		this._scrollContainer = new ClipboardScrollContainer(ext);
+ 		this.set_child(this._scrollContainer);
++		for (const adjustment of [this.hadjustment, this.vadjustment]) {
++			const showMore = () => this._scrollContainer.queueShowMore();
++			adjustment.connect('notify::value', showMore);
++			adjustment.connect('changed', showMore);
++		}
+ 		this.connect('notify::width', this.scrollbarWorkaround.bind(this));
+ 		this._scrollContainer.connect('notify::width', this.scrollbarWorkaround.bind(this));
+ 
+@@ -131,6 +136,7 @@ let ClipboardScrollView = class ClipboardScrollView extends St.ScrollView {
+ 
+ 		// End
+ 		if (key === Clutter.KEY_End) {
++			this._scrollContainer.showAll();
+ 			const child = get_last_visible_child(this._scrollContainer);
+ 			if (child) {
+ 				this._scrollContainer.focusChild(child);
+diff --git a/lib/ui/components/contentPreview.js b/lib/ui/components/contentPreview.js
+index 3ca16b5..3b8bb72 100644
+--- a/lib/ui/components/contentPreview.js
++++ b/lib/ui/components/contentPreview.js
+@@ -3,6 +3,7 @@ import GLib from 'gi://GLib';
+ import GObject from 'gi://GObject';
+ import GdkPixbuf from 'gi://GdkPixbuf';
+ import Gio from 'gi://Gio';
++import Graphene from 'gi://Graphene';
+ import St from 'gi://St';
+ 
+ import { __decorate } from '../../../thirdparty/tslib.js';
+@@ -36,39 +37,118 @@ ContentPreview = __decorate([registerClass()], ContentPreview);
+ export { ContentPreview };
+ 
+ /**
+- * Largest image edge that is passed to St as a background-image directly.
+- * Anything larger gets a cached downscaled copy, since St crashes gnome-shell
+- * when the texture cache fails to load an image (e.g. one that exceeds
+- * GL_MAX_TEXTURE_SIZE, usually 16384px).
++ * Largest image edge that is passed to St as a background-image directly when
++ * no small copy could be made, since St crashes gnome-shell when the texture
++ * cache fails to load an image (e.g. one that exceeds GL_MAX_TEXTURE_SIZE,
++ * usually 16384px).
+  */
+ const MAX_PREVIEW_EDGE = 4096;
+-const PREVIEW_TARGET_EDGE = 1024;
+ 
+ /**
+- * Gets a file that is safe to use as a preview background-image
++ * St decodes a background-image on the main thread, at full size, the first
++ * time it is painted, and opening the dialog paints every card, scrolled out
++ * of view or not. So cards get a small cached copy, made by another process,
++ * and only once they are near the visible part of the list.
++ * The width is twice the default 300px card, for 200% scaling. The height is
++ * only a bound for very tall images: a card is never taller than it is wide.
++ */
++const PREVIEW_WIDTH = 640;
++const PREVIEW_MAX_HEIGHT = 1920;
++const MAX_PREVIEW_JOBS = 3;
++
++// Not GdkPixbuf's async loader in the shell: it still blocks the main thread
++// while a large image is decoded. Renamed into place so that a half-written
++// file is never shown.
++const PREVIEW_SCRIPT = `
++const { GLib, GdkPixbuf } = imports.gi;
++const [source, target, width, height] = ARGV;
++const temp = target + '.' + GLib.uuid_string_random();
++GdkPixbuf.Pixbuf.new_from_file_at_scale(source, Number(width), Number(height), true).savev(temp, 'png', [], []);
++if (GLib.rename(temp, target) !== 0) throw new Error('rename failed');
++`;
++
++const previewQueue = [];
++let previewJobs = 0;
++
++function getSmallPreviewFile(ext, uri) {
++	const key = GLib.compute_checksum_for_string(GLib.ChecksumType.MD5, uri, -1);
++	return getCachePath(ext).get_child('previews').get_child(`${key}-small.png`);
++}
++
++/**
++ * Deletes the cached small copy of an image
++ * @param ext The extension
++ * @param uri The uri of the original image
++ */
++export function deleteSmallPreview(ext, uri) {
++	try {
++		// Through Gio.File, since a copied uri may be escaped differently
++		getSmallPreviewFile(ext, Gio.File.new_for_uri(uri).get_uri()).delete(null);
++	} catch {
++		// It never had one
++	}
++}
++
++function modifiedTime(file) {
++	try {
++		return file
++			.query_info('time::modified', Gio.FileQueryInfoFlags.NONE, null)
++			.get_attribute_uint64('time::modified');
++	} catch {
++		return -1;
++	}
++}
++
++function runPreviewJobs() {
++	while (previewJobs < MAX_PREVIEW_JOBS && previewQueue.length > 0) {
++		const { argv, resolve, reject } = previewQueue.shift();
++		try {
++			const process = Gio.Subprocess.new(argv, Gio.SubprocessFlags.STDERR_SILENCE);
++			previewJobs++;
++			process.wait_check_async(null, (_process, result) => {
++				previewJobs--;
++				try {
++					process.wait_check_finish(result);
++					resolve();
++				} catch (error) {
++					reject(error);
++				}
++				runPreviewJobs();
++			});
++		} catch (error) {
++			reject(error);
++		}
++	}
++}
++
++/**
++ * Gets a file that is cheap and safe to use as a preview background-image
+  * @param ext The extension
+  * @param image The original image
+  * @param width The width of the original image
+  * @param height The height of the original image
+- * @returns The original image if it is small enough, otherwise a cached downscaled copy
++ * @returns The original image if it is small, otherwise a cached downscaled copy, or null if there is none
+  */
+-function getSafePreviewFile(ext, image, width, height) {
+-	if (width <= MAX_PREVIEW_EDGE && height <= MAX_PREVIEW_EDGE) return image;
+-	const uri = image.get_uri();
+-	const key = GLib.compute_checksum_for_string(GLib.ChecksumType.MD5, uri, uri.length);
+-	const previewDir = getCachePath(ext).get_child('previews');
+-	if (!previewDir.query_exists(null)) previewDir.make_directory_with_parents(null);
+-	const preview = previewDir.get_child(`${key}.png`);
+-	if (!preview.query_exists(null)) {
+-		const pixbuf = GdkPixbuf.Pixbuf.new_from_file_at_scale(
+-			image.get_path(),
+-			PREVIEW_TARGET_EDGE,
+-			PREVIEW_TARGET_EDGE,
+-			true,
+-		);
+-		if (!pixbuf.savev(preview.get_path(), 'png', [], [])) {
+-			throw new Error('Failed to save downscaled preview');
+-		}
++async function getPreviewFile(ext, image, width, height) {
++	if (width <= PREVIEW_WIDTH && height <= PREVIEW_MAX_HEIGHT) return image;
++	const preview = getSmallPreviewFile(ext, image.get_uri());
++	const modified = modifiedTime(preview);
++	if (modified >= 0 && modified >= modifiedTime(image)) return preview;
++	try {
++		GLib.mkdir_with_parents(preview.get_parent().get_path(), 0o700);
++		await new Promise((resolve, reject) => {
++			const size = [`${PREVIEW_WIDTH}`, `${PREVIEW_MAX_HEIGHT}`];
++			const argv = ['gjs', '-c', PREVIEW_SCRIPT, image.get_path(), preview.get_path(), ...size];
++			previewQueue.push({ argv, resolve, reject });
++			runPreviewJobs();
++		});
++	} catch {
++		return width <= MAX_PREVIEW_EDGE && height <= MAX_PREVIEW_EDGE ? image : null;
++	}
++	// The entry was deleted while its copy was being made
++	if (!image.query_exists(null)) {
++		deleteSmallPreview(ext, image.get_uri());
++		return null;
+ 	}
+ 	return preview;
+ }
+@@ -77,6 +157,9 @@ let ImagePreview = class ImagePreview extends ContentPreview {
+ 	_backgroundSize = BackgroundSize.Cover;
+ 	_ratio;
+ 	_effect;
++	_loadPreview = null;
++	_scrollView = null;
++	_checkId = 0;
+ 
+ 	constructor(ext, image) {
+ 		super();
+@@ -85,18 +168,31 @@ let ImagePreview = class ImagePreview extends ContentPreview {
+ 			try {
+ 				const [, width, height] = GdkPixbuf.Pixbuf.get_file_info(image.get_path());
+ 				this._ratio = height / width;
+-				const previewFile = getSafePreviewFile(ext, image, width, height);
+ 				const imageBox = new St.Widget({
+ 					style_class: 'image-box',
+ 					x_align: Clutter.ActorAlign.FILL,
+ 					y_align: Clutter.ActorAlign.FILL,
+ 					x_expand: true,
+ 					y_expand: true,
+-					style: `background-image: url("${previewFile.get_uri()}");`,
+ 				});
+ 				this.add_child(imageBox);
+ 				this._effect = new Clutter.BrightnessContrastEffect();
+ 				imageBox.add_effect(this._effect);
++				let destroyed = false;
++				this._loadPreview = () => {
++					getPreviewFile(ext, image, width, height)
++						.then((file) => {
++							if (file && !destroyed) imageBox.style = `background-image: url("${file.get_uri()}");`;
++						})
++						.catch(() => {});
++				};
++				this.connect('notify::mapped', this._watchScroll.bind(this));
++				this.connect('notify::allocation', this._queueVisibleCheck.bind(this));
++				this.connect('destroy', () => {
++					destroyed = true;
++					this._loadPreview = null;
++					this._unwatchScroll();
++				});
+ 				return;
+ 			} catch {
+ 				// Ignore
+@@ -116,6 +212,59 @@ let ImagePreview = class ImagePreview extends ContentPreview {
+ 		);
+ 	}
+ 
++	_watchScroll() {
++		this._unwatchScroll();
++		if (!this.mapped || !this._loadPreview) return;
++		let parent = this.get_parent();
++		while (parent && !(parent instanceof St.ScrollView)) parent = parent.get_parent();
++		this._scrollView = parent;
++		for (const adjustment of parent ? [parent.hadjustment, parent.vadjustment] : []) {
++			const check = this._queueVisibleCheck.bind(this);
++			adjustment.connectObject('notify::value', check, 'changed', check, this);
++		}
++		this._queueVisibleCheck();
++	}
++
++	_unwatchScroll() {
++		if (this._checkId) GLib.source_remove(this._checkId);
++		this._checkId = 0;
++		this._scrollView?.hadjustment.disconnectObject(this);
++		this._scrollView?.vadjustment.disconnectObject(this);
++		this._scrollView = null;
++	}
++
++	// Idle, so that it runs after the layout that moved the card
++	_queueVisibleCheck() {
++		if (this._checkId || !this._loadPreview || !this.mapped) return;
++		this._checkId = GLib.idle_add(GLib.PRIORITY_DEFAULT_IDLE, () => {
++			this._checkId = 0;
++			if (this._loadPreview && this._isNearView()) {
++				const load = this._loadPreview;
++				this._loadPreview = null;
++				this._unwatchScroll();
++				load();
++			}
++			return GLib.SOURCE_REMOVE;
++		});
++	}
++
++	_isNearView() {
++		const view = this._scrollView;
++		if (!view) return true;
++		// Before the first layout every card is at the top
++		if (!this.has_allocation() || !view.has_allocation()) return false;
++		const { x, y } = this.apply_relative_transform_to_point(view, new Graphene.Point3D());
++		// Half a page ahead, so that scrolling does not uncover empty cards
++		const marginX = view.width / 2;
++		const marginY = view.height / 2;
++		return (
++			x + this.width > -marginX &&
++			x < view.width + marginX &&
++			y + this.height > -marginY &&
++			y < view.height + marginY
++		);
++	}
++
+ 	get backgroundSize() {
+ 		return this._backgroundSize;
+ 	}
+diff --git a/lib/ui/items/clipboardItem.js b/lib/ui/items/clipboardItem.js
+index 75f762d..aa21795 100644
+--- a/lib/ui/items/clipboardItem.js
++++ b/lib/ui/items/clipboardItem.js
+@@ -22,6 +22,9 @@ let ClipboardItem = class ClipboardItem extends St.Button {
+ 	_header;
+ 	_content;
+ 
++	// Whether the search finds this card. The list decides which of those are visible.
++	matches = true;
++
+ 	constructor(ext, entry, icon, title) {
+ 		super({
+ 			style_class: 'clipboard-item',
+@@ -101,7 +104,7 @@ let ClipboardItem = class ClipboardItem extends St.Button {
+ 	}
+ 
+ 	search(query) {
+-		this.visible = query.matchesEntry(this.visible, this.entry, this.entry.content);
++		this.matches = query.matchesEntry(this.matches, this.entry, this.entry.content);
+ 	}
+ 
+ 	updateSize() {
+diff --git a/lib/ui/items/fileItem.js b/lib/ui/items/fileItem.js
+index 597c4cd..cc02a4d 100644
+--- a/lib/ui/items/fileItem.js
++++ b/lib/ui/items/fileItem.js
+@@ -63,7 +63,7 @@ let FileItem = class FileItem extends ClipboardItem {
+ 
+ 	search(query) {
+ 		const file = this.entry.content.substring('file://'.length);
+-		this.visible = query.matchesEntry(this.visible, this.entry, file, this._file.text);
++		this.matches = query.matchesEntry(this.matches, this.entry, file, this._file.text);
+ 	}
+ 
+ 	async updateFilePreview() {
+diff --git a/lib/ui/items/filesItem.js b/lib/ui/items/filesItem.js
+index 4b2c6e5..0c91b4f 100644
+--- a/lib/ui/items/filesItem.js
++++ b/lib/ui/items/filesItem.js
+@@ -147,7 +147,7 @@ let FilesItem = class FilesItem extends ClipboardItem {
+ 	}
+ 
+ 	search(query) {
+-		this.visible = query.matchesEntry(this.visible, this.entry, ...this._files, ...(this._formattedFiles ?? []));
++		this.matches = query.matchesEntry(this.matches, this.entry, ...this._files, ...(this._formattedFiles ?? []));
+ 	}
+ };
+ FilesItem = __decorate([registerClass()], FilesItem);
+diff --git a/lib/ui/items/imageItem.js b/lib/ui/items/imageItem.js
+index f8d4d36..4566b9d 100644
+--- a/lib/ui/items/imageItem.js
++++ b/lib/ui/items/imageItem.js
+@@ -52,7 +52,7 @@ let ImageItem = class ImageItem extends ClipboardItem {
+ 	}
+ 
+ 	search(query) {
+-		this.visible = query.matchesEntry(this.visible, this.entry);
++		this.matches = query.matchesEntry(this.matches, this.entry);
+ 	}
+ 
+ 	updateSettings() {
+diff --git a/lib/ui/items/linkItem.js b/lib/ui/items/linkItem.js
+index 35dddfa..00f1f66 100644
+--- a/lib/ui/items/linkItem.js
++++ b/lib/ui/items/linkItem.js
+@@ -300,7 +300,7 @@ let LinkItem = class LinkItem extends ClipboardItem {
+ 		const searchTexts = [this.entry.content];
+ 		if (metadata.title) searchTexts.push(metadata.title);
+ 		if (metadata.description) searchTexts.push(metadata.description);
+-		this.visible = query.matchesEntry(this.visible, this.entry, ...searchTexts);
++		this.matches = query.matchesEntry(this.matches, this.entry, ...searchTexts);
+ 	}
+ 
+ 	async updateLinkPreview() {

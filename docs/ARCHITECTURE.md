@@ -393,7 +393,8 @@ changes neither.
   notification and panel-refit patches were dropped with v76, which was checked
   live without them, and its static-maximized patch with them until it came back
   re-cut. Custom OSD gets
-  `custom-osd-gnome50.patch`. Copyous gets two small in-place fixes (`patch_copyous_extension`). Wiggly gets
+  `custom-osd-gnome50.patch`. Copyous gets two small in-place fixes and
+  `copyous-lazy-previews.patch` (`patch_copyous_extension`). Wiggly gets
   `wiggly-follow-cursor.patch` on its EGO download (`patch_wiggly_extension`).
   Status Tray gets its default icon effect and its theme lookup edited in place
   (`patch_status_tray_extension`, `patch_status_tray_icon_lookup`).
