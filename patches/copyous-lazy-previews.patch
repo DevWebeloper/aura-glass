@@ -1,0 +1,289 @@
+diff --git a/lib/database/entryTracker.js b/lib/database/entryTracker.js
+index 4e2f1f2..b1ceeeb 100644
+--- a/lib/database/entryTracker.js
++++ b/lib/database/entryTracker.js
+@@ -4,6 +4,7 @@ import Gio from 'gi://Gio';
+ import { ItemType, getDefaultDatabaseFile } from '../common/constants.js';
+ import { DatabaseBackend } from '../common/settings.js';
+ import { getLinkImagePath } from '../misc/link.js';
++import { deleteSmallPreview } from '../ui/components/contentPreview.js';
+ import { GdaDatabase } from './gda.js';
+ import { JsonDatabase } from './json.js';
+ import { MemoryDatabase } from './memory.js';
+@@ -251,6 +252,9 @@ export class ClipboardEntryTracker {
+ 	}
+ 
+ 	async delete(entry) {
++		// A copied file stays where it is, only its preview goes
++		if (entry.type === ItemType.Image || entry.type === ItemType.File) deleteSmallPreview(this.ext, entry.content);
++
+ 		if (entry.type === ItemType.Image) {
+ 			// Delete image
+ 			try {
+@@ -267,6 +271,7 @@ export class ClipboardEntryTracker {
+ 			if (metadata.image) {
+ 				try {
+ 					const file = getLinkImagePath(this.ext, metadata.image);
++					if (file) deleteSmallPreview(this.ext, file.get_uri());
+ 					if (file?.query_exists(null)) {
+ 						file.delete(null);
+ 					}
+diff --git a/lib/ui/components/contentPreview.js b/lib/ui/components/contentPreview.js
+index 3ca16b5..3b8bb72 100644
+--- a/lib/ui/components/contentPreview.js
++++ b/lib/ui/components/contentPreview.js
+@@ -3,6 +3,7 @@ import GLib from 'gi://GLib';
+ import GObject from 'gi://GObject';
+ import GdkPixbuf from 'gi://GdkPixbuf';
+ import Gio from 'gi://Gio';
++import Graphene from 'gi://Graphene';
+ import St from 'gi://St';
+ 
+ import { __decorate } from '../../../thirdparty/tslib.js';
+@@ -36,39 +37,118 @@ ContentPreview = __decorate([registerClass()], ContentPreview);
+ export { ContentPreview };
+ 
+ /**
+- * Largest image edge that is passed to St as a background-image directly.
+- * Anything larger gets a cached downscaled copy, since St crashes gnome-shell
+- * when the texture cache fails to load an image (e.g. one that exceeds
+- * GL_MAX_TEXTURE_SIZE, usually 16384px).
++ * Largest image edge that is passed to St as a background-image directly when
++ * no small copy could be made, since St crashes gnome-shell when the texture
++ * cache fails to load an image (e.g. one that exceeds GL_MAX_TEXTURE_SIZE,
++ * usually 16384px).
+  */
+ const MAX_PREVIEW_EDGE = 4096;
+-const PREVIEW_TARGET_EDGE = 1024;
+ 
+ /**
+- * Gets a file that is safe to use as a preview background-image
++ * St decodes a background-image on the main thread, at full size, the first
++ * time it is painted, and opening the dialog paints every card, scrolled out
++ * of view or not. So cards get a small cached copy, made by another process,
++ * and only once they are near the visible part of the list.
++ * The width is twice the default 300px card, for 200% scaling. The height is
++ * only a bound for very tall images: a card is never taller than it is wide.
++ */
++const PREVIEW_WIDTH = 640;
++const PREVIEW_MAX_HEIGHT = 1920;
++const MAX_PREVIEW_JOBS = 3;
++
++// Not GdkPixbuf's async loader in the shell: it still blocks the main thread
++// while a large image is decoded. Renamed into place so that a half-written
++// file is never shown.
++const PREVIEW_SCRIPT = `
++const { GLib, GdkPixbuf } = imports.gi;
++const [source, target, width, height] = ARGV;
++const temp = target + '.' + GLib.uuid_string_random();
++GdkPixbuf.Pixbuf.new_from_file_at_scale(source, Number(width), Number(height), true).savev(temp, 'png', [], []);
++if (GLib.rename(temp, target) !== 0) throw new Error('rename failed');
++`;
++
++const previewQueue = [];
++let previewJobs = 0;
++
++function getSmallPreviewFile(ext, uri) {
++	const key = GLib.compute_checksum_for_string(GLib.ChecksumType.MD5, uri, -1);
++	return getCachePath(ext).get_child('previews').get_child(`${key}-small.png`);
++}
++
++/**
++ * Deletes the cached small copy of an image
++ * @param ext The extension
++ * @param uri The uri of the original image
++ */
++export function deleteSmallPreview(ext, uri) {
++	try {
++		// Through Gio.File, since a copied uri may be escaped differently
++		getSmallPreviewFile(ext, Gio.File.new_for_uri(uri).get_uri()).delete(null);
++	} catch {
++		// It never had one
++	}
++}
++
++function modifiedTime(file) {
++	try {
++		return file
++			.query_info('time::modified', Gio.FileQueryInfoFlags.NONE, null)
++			.get_attribute_uint64('time::modified');
++	} catch {
++		return -1;
++	}
++}
++
++function runPreviewJobs() {
++	while (previewJobs < MAX_PREVIEW_JOBS && previewQueue.length > 0) {
++		const { argv, resolve, reject } = previewQueue.shift();
++		try {
++			const process = Gio.Subprocess.new(argv, Gio.SubprocessFlags.STDERR_SILENCE);
++			previewJobs++;
++			process.wait_check_async(null, (_process, result) => {
++				previewJobs--;
++				try {
++					process.wait_check_finish(result);
++					resolve();
++				} catch (error) {
++					reject(error);
++				}
++				runPreviewJobs();
++			});
++		} catch (error) {
++			reject(error);
++		}
++	}
++}
++
++/**
++ * Gets a file that is cheap and safe to use as a preview background-image
+  * @param ext The extension
+  * @param image The original image
+  * @param width The width of the original image
+  * @param height The height of the original image
+- * @returns The original image if it is small enough, otherwise a cached downscaled copy
++ * @returns The original image if it is small, otherwise a cached downscaled copy, or null if there is none
+  */
+-function getSafePreviewFile(ext, image, width, height) {
+-	if (width <= MAX_PREVIEW_EDGE && height <= MAX_PREVIEW_EDGE) return image;
+-	const uri = image.get_uri();
+-	const key = GLib.compute_checksum_for_string(GLib.ChecksumType.MD5, uri, uri.length);
+-	const previewDir = getCachePath(ext).get_child('previews');
+-	if (!previewDir.query_exists(null)) previewDir.make_directory_with_parents(null);
+-	const preview = previewDir.get_child(`${key}.png`);
+-	if (!preview.query_exists(null)) {
+-		const pixbuf = GdkPixbuf.Pixbuf.new_from_file_at_scale(
+-			image.get_path(),
+-			PREVIEW_TARGET_EDGE,
+-			PREVIEW_TARGET_EDGE,
+-			true,
+-		);
+-		if (!pixbuf.savev(preview.get_path(), 'png', [], [])) {
+-			throw new Error('Failed to save downscaled preview');
+-		}
++async function getPreviewFile(ext, image, width, height) {
++	if (width <= PREVIEW_WIDTH && height <= PREVIEW_MAX_HEIGHT) return image;
++	const preview = getSmallPreviewFile(ext, image.get_uri());
++	const modified = modifiedTime(preview);
++	if (modified >= 0 && modified >= modifiedTime(image)) return preview;
++	try {
++		GLib.mkdir_with_parents(preview.get_parent().get_path(), 0o700);
++		await new Promise((resolve, reject) => {
++			const size = [`${PREVIEW_WIDTH}`, `${PREVIEW_MAX_HEIGHT}`];
++			const argv = ['gjs', '-c', PREVIEW_SCRIPT, image.get_path(), preview.get_path(), ...size];
++			previewQueue.push({ argv, resolve, reject });
++			runPreviewJobs();
++		});
++	} catch {
++		return width <= MAX_PREVIEW_EDGE && height <= MAX_PREVIEW_EDGE ? image : null;
++	}
++	// The entry was deleted while its copy was being made
++	if (!image.query_exists(null)) {
++		deleteSmallPreview(ext, image.get_uri());
++		return null;
+ 	}
+ 	return preview;
+ }
+@@ -77,6 +157,9 @@ let ImagePreview = class ImagePreview extends ContentPreview {
+ 	_backgroundSize = BackgroundSize.Cover;
+ 	_ratio;
+ 	_effect;
++	_loadPreview = null;
++	_scrollView = null;
++	_checkId = 0;
+ 
+ 	constructor(ext, image) {
+ 		super();
+@@ -85,18 +168,31 @@ let ImagePreview = class ImagePreview extends ContentPreview {
+ 			try {
+ 				const [, width, height] = GdkPixbuf.Pixbuf.get_file_info(image.get_path());
+ 				this._ratio = height / width;
+-				const previewFile = getSafePreviewFile(ext, image, width, height);
+ 				const imageBox = new St.Widget({
+ 					style_class: 'image-box',
+ 					x_align: Clutter.ActorAlign.FILL,
+ 					y_align: Clutter.ActorAlign.FILL,
+ 					x_expand: true,
+ 					y_expand: true,
+-					style: `background-image: url("${previewFile.get_uri()}");`,
+ 				});
+ 				this.add_child(imageBox);
+ 				this._effect = new Clutter.BrightnessContrastEffect();
+ 				imageBox.add_effect(this._effect);
++				let destroyed = false;
++				this._loadPreview = () => {
++					getPreviewFile(ext, image, width, height)
++						.then((file) => {
++							if (file && !destroyed) imageBox.style = `background-image: url("${file.get_uri()}");`;
++						})
++						.catch(() => {});
++				};
++				this.connect('notify::mapped', this._watchScroll.bind(this));
++				this.connect('notify::allocation', this._queueVisibleCheck.bind(this));
++				this.connect('destroy', () => {
++					destroyed = true;
++					this._loadPreview = null;
++					this._unwatchScroll();
++				});
+ 				return;
+ 			} catch {
+ 				// Ignore
+@@ -116,6 +212,59 @@ let ImagePreview = class ImagePreview extends ContentPreview {
+ 		);
+ 	}
+ 
++	_watchScroll() {
++		this._unwatchScroll();
++		if (!this.mapped || !this._loadPreview) return;
++		let parent = this.get_parent();
++		while (parent && !(parent instanceof St.ScrollView)) parent = parent.get_parent();
++		this._scrollView = parent;
++		for (const adjustment of parent ? [parent.hadjustment, parent.vadjustment] : []) {
++			const check = this._queueVisibleCheck.bind(this);
++			adjustment.connectObject('notify::value', check, 'changed', check, this);
++		}
++		this._queueVisibleCheck();
++	}
++
++	_unwatchScroll() {
++		if (this._checkId) GLib.source_remove(this._checkId);
++		this._checkId = 0;
++		this._scrollView?.hadjustment.disconnectObject(this);
++		this._scrollView?.vadjustment.disconnectObject(this);
++		this._scrollView = null;
++	}
++
++	// Idle, so that it runs after the layout that moved the card
++	_queueVisibleCheck() {
++		if (this._checkId || !this._loadPreview || !this.mapped) return;
++		this._checkId = GLib.idle_add(GLib.PRIORITY_DEFAULT_IDLE, () => {
++			this._checkId = 0;
++			if (this._loadPreview && this._isNearView()) {
++				const load = this._loadPreview;
++				this._loadPreview = null;
++				this._unwatchScroll();
++				load();
++			}
++			return GLib.SOURCE_REMOVE;
++		});
++	}
++
++	_isNearView() {
++		const view = this._scrollView;
++		if (!view) return true;
++		// Before the first layout every card is at the top
++		if (!this.has_allocation() || !view.has_allocation()) return false;
++		const { x, y } = this.apply_relative_transform_to_point(view, new Graphene.Point3D());
++		// Half a page ahead, so that scrolling does not uncover empty cards
++		const marginX = view.width / 2;
++		const marginY = view.height / 2;
++		return (
++			x + this.width > -marginX &&
++			x < view.width + marginX &&
++			y + this.height > -marginY &&
++			y < view.height + marginY
++		);
++	}
++
+ 	get backgroundSize() {
+ 		return this._backgroundSize;
+ 	}

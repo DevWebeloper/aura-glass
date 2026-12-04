@@ -627,6 +627,30 @@ patch_copyous_extension() {
         warn "Copyous changed upstream; its top bar icon keeps its own clipboard"
     fi
 
+    # Opening the dialog froze the shell. Copyous gives St each copied image
+    # whole (up to 4096px a side) as a CSS background, St decodes those on the
+    # main thread at the first paint, and it paints every card, scrolled out of
+    # view or not: 53 images stalled the first Super+V for 2.7 s and took 640 MB.
+    # The patch makes 640px copies in another process and loads a card's only
+    # when it comes near the visible part of the list (0.3 s and 30 MB).
+    local patch="$REPO_ROOT/patches/copyous-lazy-previews.patch"
+    # The ceiling is patch_wiggly_extension's: a dotfiles repo above the
+    # extension must not become the tree to patch.
+    _copyous_git_apply() {
+        ( cd "$target" && GIT_CEILING_DIRECTORIES="$EXT_DIR" git apply "$@" "$patch" ) 2>/dev/null
+    }
+    if ! _copyous_git_apply --reverse --check; then
+        if ! _copyous_git_apply --check; then
+            warn "Copyous changed upstream; a history full of images will open slowly"
+        elif [ "${DRY_RUN:-0}" = 1 ]; then
+            info "dry-run: apply $(basename "$patch") to copyous@boerdereinar.dev"
+        elif _copyous_git_apply; then
+            ok "Copyous loads small image previews as they scroll into view"
+        else
+            warn "could not patch Copyous; a history full of images will open slowly"
+        fi
+    fi
+
     # Copyous 2.1.2 ships its own GLSLEffect fallback (holeEffect.js) and lists
     # GNOME 48-51, so the earlier GLSLEffect/metadata patch was dropped (checked
     # 2026-11-17).
