@@ -89,6 +89,7 @@ def state(**kw):
     s.system_icons = kw.get("system_icons", "lucide")
     s.window_menu = kw.get("window_menu", True)
     s.top_bar_icon = kw.get("top_bar_icon", True)
+    s.game_mode_button = kw.get("game_mode_button", False)
     s.maximized_panel_brightness = kw.get("maximized_panel_brightness", 40)
     # 100 is whole static blur (default)
     s.maximized_opacity = kw.get("maximized_opacity", 100)
@@ -523,6 +524,12 @@ CASES = [
     ("the Aura Glass icon returns to the top bar", state(top_bar_icon=False),
      FROSTED, ["--top-bar-icon"]),
 
+    ("the game mode button turns on", FROSTED,
+     state(game_mode_button=True), ["--game-mode-button"]),
+
+    ("the game mode button turns off again", state(game_mode_button=True),
+     FROSTED, ["--no-game-mode-button"]),
+
     ("smooth animations on", FROSTED,
      state(smooth_animations=True), ["--smooth-animations"]),
 
@@ -935,6 +942,89 @@ with tempfile.TemporaryDirectory() as conf:
     if gui.Settings().quick_settings_size != "normal":
         failures.append("quick settings size: a missing memo should read normal")
 gui.CONF_DIR = saved_conf
+
+# On unless turned off, and the Helper leaves the button out only for a 0. A
+# choice wins on any machine; without one the window follows game_mode_state.
+saved_state = gui.game_mode_state
+with tempfile.TemporaryDirectory() as conf:
+    gui.CONF_DIR = conf
+    for text in (None, "", "1", "0"):
+        if text is not None:
+            with open(os.path.join(conf, "game-mode-button"), "w",
+                      encoding="utf-8") as fh:
+                fh.write(text + "\n")
+        for machine in ("ready", "missing", "autologin"):
+            gui.game_mode_state = lambda: machine
+            want = text == "1" or (not text and machine == "ready")
+            got = gui.Settings().game_mode_button
+            if got != want:
+                failures.append("game mode button memo %r on a %s machine: "
+                                "read %r, want %r" % (text, machine, got, want))
+gui.game_mode_state = saved_state
+gui.CONF_DIR = saved_conf
+
+# game_mode_state against fixtures: its inputs are module constants and PATH,
+# so each answer can be reached without touching the machine.
+saved_dirs = (gui.WAYLAND_SESSION_DIRS, gui.GDM_CONF_FILES,
+              gui.GAME_MODE_COMMAND)
+saved_path = os.environ.get("PATH", "")
+with tempfile.TemporaryDirectory() as fixture:
+    bins = os.path.join(fixture, "bin")
+    sessions = os.path.join(fixture, "sessions")
+    other_sessions = os.path.join(fixture, "other-sessions")
+    gdm = os.path.join(fixture, "custom.conf")
+    command = os.path.join(fixture, "switch-to-gamescope")
+    for path in (bins, sessions, other_sessions):
+        os.makedirs(path)
+    gui.WAYLAND_SESSION_DIRS = (os.path.join(fixture, "absent"), sessions,
+                                other_sessions)
+    gui.GDM_CONF_FILES = (os.path.join(fixture, "absent.conf"), gdm)
+    gui.GAME_MODE_COMMAND = command
+
+    def game_mode(label, want):
+        got = gui.game_mode_state()
+        if got != want:
+            failures.append("game_mode_state %s: %r, want %r" % (label, got, want))
+
+    def write(path, text, mode=0o644):
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write(text)
+        os.chmod(path, mode)
+
+    os.environ["PATH"] = bins
+    game_mode("without gamescope", "missing")
+    write(os.path.join(bins, "gamescope"), "#!/bin/sh\n", 0o755)
+    game_mode("with gamescope and no session", "missing")
+    write(os.path.join(sessions, "gnome.desktop"), "")
+    game_mode("with only another session", "missing")
+    write(os.path.join(other_sessions, "gamescope-session.desktop"), "")
+    game_mode("with gamescope and a session", "ready")
+    write(gdm, "[daemon]\nAutomaticLoginEnable=False\n")
+    game_mode("with automatic login off", "ready")
+    write(gdm, "[daemon]\n  AutomaticLoginEnable = True\n")
+    game_mode("with automatic login on", "autologin")
+    write(command, "#!/bin/sh\n", 0o644)
+    game_mode("with a command that is not executable", "autologin")
+    write(command, "#!/bin/sh\n", 0o755)
+    game_mode("with its own command and automatic login on", "ready")
+    os.remove(os.path.join(other_sessions, "gamescope-session.desktop"))
+    game_mode("with its own command and no session", "missing")
+gui.WAYLAND_SESSION_DIRS, gui.GDM_CONF_FILES, gui.GAME_MODE_COMMAND = saved_dirs
+os.environ["PATH"] = saved_path
+
+# The Helper decides from the same two lists, so a path added to one and not
+# the other would show a button the window calls unavailable, or the reverse.
+with open(os.path.join(ROOT, "extensions", "aura-glass-blur@aura-glass.local",
+                       "extension.js"), encoding="utf-8") as fh:
+    helper = fh.read()
+for name, ours in (("WAYLAND_SESSION_DIRS", gui.WAYLAND_SESSION_DIRS),
+                   ("GDM_CONF_FILES", gui.GDM_CONF_FILES)):
+    found = re.search(r"^const %s = \[(.*?)\];" % name, helper, re.M)
+    if not found:
+        failures.append("the Helper has no %s list" % name)
+    elif tuple(re.findall(r"'([^']*)'", found.group(1))) != tuple(ours):
+        failures.append("%s differs: the Helper has %s, the window has %s"
+                        % (name, found.group(1), ", ".join(ours)))
 
 if failures:
     print("gui flag check FAILED\n")
