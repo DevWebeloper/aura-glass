@@ -63,7 +63,7 @@ When you fix one, move it to the bottom section with the commit that fixed it.
 | [KI-47](#ki-47) | Low | **Fixed** | Blur behind the date menu and quick-toggle menu stuck out past their corners |
 | [KI-48](#ki-48) | Low | **Fixed** | Blur corners did not match the painted corners on the switchers, resize popup, GTK app menus and input-method popup |
 | [KI-49](#ki-49) | Medium | **Fixed** (`feature/save-look`, needs a live check) | `--reset` forgot only some choices, and three settings stayed live at their old value |
-| [KI-50](#ki-50) | High | **Fixed** (`feature/save-look`, needs a live check) | A retune that changed icons, cursor or font made GNOME Shell restart every extension, and could take the session down |
+| [KI-50](#ki-50) | High | **Fixed** (`feature/save-look`) | A retune that changed icons, cursor or font made GNOME Shell restart every extension, and could take the session down |
 
 ---
 
@@ -1462,6 +1462,10 @@ checks both.
 **Verify.** Change the accent on an install with `--gdm`. `journalctl -b
 _COMM=sudo` shows `dconf compile` once and no `dconf update`, and no extension
 logs a restart.
+Checked on the maintainer's desktop on 2026-12-04 (GNOME Shell
+51.2): an accent change, `--undo-look` twice and `--load-look` gave four `dconf
+compile` runs, no `WritabilityNotify` and a slowest shell ping of 14 ms. Only the
+Helper reloaded, once, because its installed copy differed from the repo's.
 
 ---
 
