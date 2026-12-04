@@ -633,6 +633,11 @@ patch_copyous_extension() {
     # view or not: 53 images stalled the first Super+V for 2.7 s and took 640 MB.
     # The patch makes 640px copies in another process and loads a card's only
     # when it comes near the visible part of the list (0.3 s and 30 MB).
+    # Every visible card is also styled, laid out and painted at each open, so
+    # 199 of them still cost 450 ms the first time and 115 ms after that, and
+    # the open animation lost its frames. The list now starts with 15 cards,
+    # which is more than fit, and adds 15 whenever its end comes near (95 ms,
+    # then 17 ms).
     local patch="$REPO_ROOT/patches/copyous-lazy-previews.patch"
     # The ceiling is patch_wiggly_extension's: a dotfiles repo above the
     # extension must not become the tree to patch.
@@ -641,13 +646,13 @@ patch_copyous_extension() {
     }
     if ! _copyous_git_apply --reverse --check; then
         if ! _copyous_git_apply --check; then
-            warn "Copyous changed upstream; a history full of images will open slowly"
+            warn "Copyous changed upstream; a long history will open slowly"
         elif [ "${DRY_RUN:-0}" = 1 ]; then
             info "dry-run: apply $(basename "$patch") to copyous@boerdereinar.dev"
         elif _copyous_git_apply; then
-            ok "Copyous loads small image previews as they scroll into view"
+            ok "Copyous loads its cards and small image previews as they scroll into view"
         else
-            warn "could not patch Copyous; a history full of images will open slowly"
+            warn "could not patch Copyous; a long history will open slowly"
         fi
     fi
 
