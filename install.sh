@@ -33,6 +33,8 @@ fi
 . "$REPO_ROOT/lib/steps.sh"
 # shellcheck source=lib/steps-migrate.sh
 . "$REPO_ROOT/lib/steps-migrate.sh"
+# shellcheck source=lib/steps-look.sh
+. "$REPO_ROOT/lib/steps-look.sh"
 # shellcheck source=lib/steps-extensions.sh
 . "$REPO_ROOT/lib/steps-extensions.sh"
 # shellcheck source=lib/steps-assets.sh
@@ -441,6 +443,14 @@ ${C_BLD}aura-glass${C_OFF} — a fluid frosted-glass desktop for GNOME 48-51
     --reset           forget every remembered choice first, so the run (and
                       the wizard, with --interactive) starts from the defaults.
                       The old choices are kept in backups/reset-<time>/
+    --save-look FILE  write the look (colours, glass, corners, sizes, animation
+                      pace; not icons, cursors, fonts or app lists) to FILE and
+                      stop. Also --save-look=FILE
+    --load-look FILE  put a look from FILE on this install: a --settings-only
+                      run, with its own glass mode. The file is checked whole
+                      first. The look it replaces is kept for --undo-look
+    --undo-look       go back to the look before the last change (run again to
+                      redo). These three take no other setting flag
     -y, --yes         answer yes to every prompt (non-interactive)
     -n, --dry-run     print what would happen, change nothing
     -h, --help        this
@@ -649,6 +659,12 @@ parse_flags() {
         --titlebar-button-style=*) TITLEBUTTON_STYLE="${1#*=}"; TITLEBUTTON_STYLE_EXPLICIT=1; EXPLICIT_FLAGS=1; shift ;;
         --quick-settings-size) QUICK_SETTINGS_SIZE="${2:-}"; QUICK_SETTINGS_SIZE_EXPLICIT=1; EXPLICIT_FLAGS=1; shift 2 ;;
         --quick-settings-size=*) QUICK_SETTINGS_SIZE="${1#*=}"; QUICK_SETTINGS_SIZE_EXPLICIT=1; EXPLICIT_FLAGS=1; shift ;;
+        --save-look|--load-look)
+                         [ $# -ge 2 ] || die "$1 needs a file name"
+                         look_flag "$1" "$2"; EXPLICIT_FLAGS=1; shift 2 ;;
+        --save-look=*|--load-look=*)
+                         look_flag "${1%%=*}" "${1#*=}"; EXPLICIT_FLAGS=1; shift ;;
+        --undo-look)     look_flag "$1"; EXPLICIT_FLAGS=1; shift ;;
         --settings-only) SETTINGS_ONLY=1; WANT_DEPS=0; EXPLICIT_FLAGS=1; shift ;;
         --refresh-display) REFRESH_DISPLAY=1; EXPLICIT_FLAGS=1; shift ;;
         --incremental)   INCREMENTAL=1; EXPLICIT_FLAGS=1; shift ;;
@@ -672,6 +688,7 @@ parse_flags() {
 }
 
 parse_flags "$@"
+look_check_flags
 
 # Run through sudo, everything in the home folder would end up owned by root
 # (or land in /root, with no session bus for gsettings), and later runs as the
@@ -690,9 +707,14 @@ fi
 # memo that the resolution below reads.
 migrate_legacy_names
 migrate_solid_era
+# The look as it stands, before --reset or a load changes it: what Undo goes back to.
+look_snapshot_begin
 # After the migrations, which may rewrite memos this then moves aside, and
 # before anything below reads one.
 reset_remembered_choices
+# --save-look ends here; --load-look and --undo-look replace the look memos and
+# carry on as the --settings-only run they imply.
+look_handle
 
 # Resolve remembered accent or default
 if [ -z "$ACCENT" ] && [ -r "$CONF_DIR/accent" ]; then
@@ -1903,12 +1925,14 @@ if [ "$SETTINGS_ONLY" = 1 ]; then
         else
             "$HOME/.local/bin/aura-glass-apply" | sed 's/^/    /'
         fi
+        look_done
         exit 0
     fi
     if [ "$INCREMENTAL" = 1 ]; then
         resolve_apply_plan
         if [ "${APPLY_ACTIONS[0]}" != full ]; then
             run_incremental_apply
+            look_done
             exit 0
         fi
         info "incremental Apply falls back to the complete refresh: $APPLY_FALLBACK_REASON"
@@ -1968,6 +1992,7 @@ if [ "$SETTINGS_ONLY" = 1 ]; then
     cursors are exactly as they were.
 
 EOF
+    look_done
     exit 0
 fi
 
@@ -2035,4 +2060,5 @@ progress_end
 # Last and only on a run that got here: these say every part above is current.
 update_stamp other
 update_stamp other-local other
+look_done
 finish
