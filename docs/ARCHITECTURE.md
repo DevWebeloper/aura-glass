@@ -505,3 +505,55 @@ and `uninstall.sh` still read both names. The theme is resolved **from disk**,
 not from dconf, so fixtures with an overridden `HOME` never touch the real
 user's database. The upstream installer writes `~/.themes/Tahoe-Dark` from a
 string literal, so the theme is adopted after it runs (`adopt_theme_dir`).
+
+---
+
+## 14. Looks: save, load, undo
+
+`lib/steps-look.sh`. A look is the memos that decide how the desktop is
+dressed (colours, glass, corners, sizes, pace) as a text file. The format, the
+flag rules and the included and excluded memos are in
+[CONFIG-REFERENCE §1.5](CONFIG-REFERENCE.md).
+
+Where it sits in a run, all under the lock `install.sh` already holds:
+
+1. `look_flag` (in `parse_flags`) records the action. A load or undo sets
+   `SETTINGS_ONLY`, `WANT_DEPS=0` and `ASSUME_YES`. `look_check_flags` dies on
+   any other setting flag.
+2. `look_snapshot_begin` registers the exit trap and, when `remembering()` is
+   true and a `glass-mode` memo exists, collects the look as it stands.
+3. `reset_remembered_choices` runs (never together with a look flag).
+4. `look_handle`. Save writes the file and exits 0. A load or undo parses the
+   file whole, keeps a raw copy of the look memos, replaces them, sets
+   `GLASS_MODE` from the file with `GLASS_MODE_EXPLICIT=1`, and returns.
+5. The run is now the ordinary `--settings-only` retune. The resolution block
+   and every `apply_*` read the new memos as on any run, so a mode switch,
+   the CSS and dconf work, and the live result are the ones a real switch
+   gives. A load is the one place memos are written outside an `apply_*`; it
+   does so before anything reads them, not instead of the resolver (rule 1).
+6. `look_exit` (an exit trap, the first one, which hands the status on to the
+   ones after it): after a load that did not reach `look_done` it puts the raw
+   copy back and says so. Then, whether the run finished or not, it compares the
+   look now with the look at the start, and only if they differ writes the start
+   copy to `$C/backups/last-look`: an Apply cut off half way has changed the
+   look too. It goes by `look_done`, not `$?`, because bash gives an EXIT trap
+   `$?` 0 after SIGTERM.
+
+Two consequences. A run that changes nothing keeps the older undo, so Undo
+undoes the last real change. Undo and a load are themselves runs that change
+the look, so undo twice is redo.
+
+The apply functions that return early when no memo exists (`apply_grain`,
+`apply_window_buttons`, `apply_cursor_size`) would leave the old value live
+after a load removed its memo. `look_replace_memos` and `--reset` name each
+memo they removed in `CLEARED_MEMOS`, and those functions ask `memo_cleared`
+(`lib/steps-dconf.sh`) and put back what was there before. For the window
+buttons and the grain that is a record, `$C/backups/<name>.before`, written by
+the run that first chose them (`memo_first_chosen`, with `ADDED_MEMOS` for the
+memos a load added), because the value may be one the user set by hand or one
+Blur My Shell ships. Without a record, and for the cursor size, it is the
+default. See KI-49.
+
+The file is outside input. `look_parse` is the security boundary: every key
+must be in `LOOK_KEYS` and every value must match its regex and range before
+the first memo moves.

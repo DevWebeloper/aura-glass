@@ -36,6 +36,7 @@ For "which file draws this button / owns this setting", use
 | `distro.sh` | `detect_distro` (arch/fedora/debian/suse), `missing_cmds`, `install_deps`, the GUI toolkit probe and hints, `pkg_owner`/`pkg_remove_cmd`, `ensure_aur_helper`. |
 | `steps.sh` | Upstream pins, paths (`CONF_DIR`, `EXT_DIR`, `SRC_CACHE`, `BACKUP_DIR`), extension arrays and `ext_description`, `preflight`, `install_theme`, `finish`. **Sourced first**, because flag parsing reads `CONF_DIR`. |
 | `steps-migrate.sh` | Moving from `tahoe-glass` to `aura-glass`: `migrate_legacy_names`, `merge_backups`, `adopt_theme_dir`, `sweep_theme_orphans`. The one-time solid-era migration, `migrate_solid_era`. |
+| `steps-look.sh` | Saving, loading and undoing a look: `LOOK_KEYS` (every key with its value regex), `look_parse` (checks a file whole), `look_collect`/`look_render`, `look_save`, `look_handle` (called by `install.sh` after `reset_remembered_choices`), `look_replace_memos`, the raw stash and its restore, `look_snapshot_begin`/`look_exit` (the undo snapshot `$C/backups/last-look`). Sourced after `steps-migrate.sh`. |
 | `steps-extensions.sh` | EGO installs, the pinned BMS and Custom OSD builds plus patches, the first-party extension (`install_aura_ext`), enable/queue helpers, `refresh_bms_after_dconf`, `disable_retired_extensions`. |
 | `steps-assets.sh` | Icon packs (Colloid, Reversal, Hatter, MacTahoe) and accent mapping (`icon_base`, `accent_to_*`); pointers (Adwaita, AOSP, MacTahoe, Moga, original); `install_wallpapers`. |
 | `steps-fonts.sh` | `--font` installs: Inter, MiSans (Latin + Arabic), SF Pro. |
@@ -202,7 +203,7 @@ the GPU. **Agents never run these.** Humans only: `preview.sh`,
   ├─ <memos>                                  one value per file (CONFIG-REFERENCE.md)
   ├─ modes/{frosted,performance}/             per-mode drawers
   ├─ adaptive-performance/                    active, reason, saved-mode-keys
-  ├─ backups/                                 <name>.orig | <name>.absent
+  ├─ backups/                                 <name>.orig | <name>.absent | reset-<time>/ | last-look
   ├─ shell-*.css gtk4-*.css gtk3-*.css        installed, rewritten copies of css/
   ├─ extension-overrides.css                  aura-glass-apply's copy of the rules that style other
   │                                           extensions' surfaces; the Helper loads it as an extension sheet
@@ -235,6 +236,7 @@ the GPU. **Agents never run these.** Humans only: `preview.sh`,
 install.sh ──(not --help/--dry-run)──▶ aura-glass-operation run -- install.sh …
   ├─ run_setup_wizard ─▶ python3 gui/aura_glass_setup_wizard.py --repo R [--gdm-present]  (stdout = flags)
   ├─ progress_begin ─▶ setsid python3 gui/aura_glass_install_progress.py --dir $CONF_DIR/last-install  (reads events + log)
+  ├─ look_snapshot_begin, reset_remembered_choices, look_handle ─▶ (--save-look ends here; a load or undo moves the memos and carries on as the retune)
   ├─ install_css ─▶ tools/{rescale-transparency,apply-tint-color,apply-shell-tint,
   │                       apply-notification-opacity,apply-radius-preset}.py
   │              └▶ ~/.local/bin/aura-glass-apply ─▶ (lock already held) splice 4 targets

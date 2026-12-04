@@ -497,6 +497,7 @@ run rm -f "$CONF_DIR/bms-ref" "$CONF_DIR/bms-source" \
           "$CONF_DIR/popup-blur" \
           "$CONF_DIR/window-blur" \
           "$CONF_DIR/app-blur-scope" \
+          "$BACKUP_DIR/last-look" \
           "$CONF_DIR/rounded-blur" \
           "$CONF_DIR/rounded-blur-choice" \
           "$CONF_DIR/extension-pack" \

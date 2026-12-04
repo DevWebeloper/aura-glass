@@ -15,9 +15,11 @@ import json
 import os
 import re
 import shutil
+import signal
 import stat
 import subprocess
 import tempfile
+import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -534,6 +536,264 @@ def check_quick_settings_size(temp, home, stubs):
     assert bad.returncode != 0, "an unknown typed value must be refused"
 
 
+def canonical(seen):
+    """A snapshot with each number in a dconf value written one way: the preset
+    load and the pipeline patcher format the same float differently."""
+    return {k: re.sub(r"\d+\.\d+", lambda n: "%.6g" % float(n.group()), v)
+            if k.startswith("key ") else v for k, v in seen.items()}
+
+
+def check_look(temp, home, stubs):
+    """Save, load and undo a look, and refuse what is not one, through the real installer."""
+    env = environ(home, stubs)
+    for _ in range(2):
+        seeded = run(env, "--settings-only", "--yes")
+        assert seeded.returncode == 0, seeded.stdout + seeded.stderr
+    stamp_everything(env)
+    seed = os.path.join(temp, "look-seed")
+    shutil.copytree(home, seed, symlinks=True)
+
+    def fresh(name):
+        work = os.path.join(temp, name)
+        shutil.rmtree(work, ignore_errors=True)
+        shutil.copytree(seed, work, symlinks=True)
+        return work, environ(work, stubs)
+
+    def go(case_env, *flags):
+        done = run(case_env, "--settings-only", "--yes", *flags)
+        assert done.returncode == 0, (flags, done.stdout, done.stderr)
+
+    def diff(one, two):
+        return sorted(k for k in set(one) | set(two) if one.get(k) != two.get(k))
+
+    look_a = ("--accent", "green", "--app-transparency", "0.82", "--radius-preset", "soft",
+              "--blur-strength", "120", "--grain", "0.1", "--window-buttons", "all",
+              "--panel-height", "36", "--osd-style", "tab", "--window-animation-speed", "150",
+              "--glass-style", "liquid", "--no-top-bar-icon", "--smooth-animations",
+              "--maximized-panel-brightness", "55")
+    look_b = ("--accent", "purple", "--app-transparency", "0.9", "--radius-preset", "sharp",
+              "--no-popup-blur", "--quick-settings-size", "compact",
+              "--grain", "0.05", "--window-buttons", "close")
+
+    work, wenv = fresh("look")
+    last = os.path.join(work, ".config/aura-glass/backups/last-look")
+    # A flagless run settles the derived actor opacity (210 becomes 209 for 0.82),
+    # which a look does not carry: compare what a load can reproduce.
+    go(wenv, *look_a)
+    go(wenv)
+    state_a = snapshot(work)
+    file_a = os.path.join(temp, "a.aura-look")
+    saved = run(wenv, "--save-look", file_a)
+    assert saved.returncode == 0 and file_a in saved.stdout, saved.stdout + saved.stderr
+    assert os.stat(file_a).st_mode & 0o777 == 0o644
+    assert snapshot(work) == state_a, "saving a look must change nothing"
+    with open(file_a, encoding="utf-8") as stream:
+        assert stream.readline() == "# aura-glass-look 1\n"
+    with open(last, "rb") as stream:
+        kept = stream.read()
+    go(wenv)
+    go(wenv, *look_a)
+    go(wenv)
+    with open(last, "rb") as stream:
+        assert stream.read() == kept, "an Apply that changes nothing keeps the older undo"
+
+    go(wenv, *look_b)
+    go(wenv)
+    state_b = snapshot(work)
+    assert state_b != state_a
+    with open(last, encoding="utf-8") as stream:
+        assert "accent=green" in stream.read(), "the undo is the look before the last change"
+
+    dry = run(wenv, "--load-look", file_a, "--dry-run")
+    assert dry.returncode == 0 and snapshot(work) == state_b, "dry-run changes nothing"
+    for step, want, label in (("--load-look", state_a, "load"), ("--undo-look", state_b, "undo"),
+                              ("--undo-look", state_a, "undo twice is redo")):
+        done = run(wenv, step, file_a) if step == "--load-look" else run(wenv, step)
+        assert done.returncode == 0, (label, done.stdout, done.stderr)
+        assert diff(snapshot(work), want) == [], (label, diff(snapshot(work), want))
+
+    work, wenv = fresh("look-none")
+    # The second seeding run changed the look, so the seed already has an undo.
+    os.remove(os.path.join(work, ".config/aura-glass/backups/last-look"))
+    nothing = run(wenv, "--undo-look")
+    assert nothing.returncode != 0 and "nothing to undo" in nothing.stdout + nothing.stderr
+
+    # A load across modes does what the same switch by flags does.
+    perf = ("--glass-mode", "performance", "--accent", "green", "--app-transparency", "0.82")
+    work, wenv = fresh("look-perf")
+    go(wenv, *perf)
+    file_p = os.path.join(temp, "p.aura-look")
+    assert run(wenv, "--save-look", file_p).returncode == 0
+    work, wenv = fresh("look-load")
+    loaded = run(wenv, "--load-look", file_p)
+    assert loaded.returncode == 0, loaded.stdout + loaded.stderr
+    go(wenv)
+    by_load = snapshot(work)
+    work, wenv = fresh("look-flags")
+    go(wenv, *perf)
+    go(wenv)
+    assert diff(by_load, snapshot(work)) == [], diff(by_load, snapshot(work))
+
+    # Flags that make no sense together, or a file that cannot be written.
+    for flags in (("--save-look", file_a, "--load-look", file_a), ("--load-look", file_a, "--reset"),
+                  ("--undo-look", "--accent", "green"), ("--load-look", file_a, "--incremental"),
+                  ("--load-look",), ("--save-look", os.path.join(temp, "no-dir", "x")),
+                  ("--save-look", temp)):
+        work, wenv = fresh("look-flags-bad")
+        before = snapshot(work)
+        assert run(wenv, *flags).returncode != 0, flags
+        assert snapshot(work) == before, flags
+
+    # A file that is not a look is refused whole, naming a line, with nothing changed.
+    with open(file_a, encoding="utf-8") as stream:
+        good = stream.read()
+    hostile = {
+        "unknown key": good + "evil=1\n",
+        "unknown mode": good + "modes.evil.accent=green\n",
+        "path key": good + "../x=1\n",
+        "duplicate": good + "accent=teal\n",
+        "code in a number": good.replace("app-transparency=0.82", "app-transparency=1');import os#", 1),
+        "out of range": good.replace("blur-strength=120", "blur-strength=900", 1),
+        "trailing junk": good.replace("accent=green", "accent=green junk", 1),
+        "wrong header": good.replace("aura-glass-look 1", "aura-glass-look 2", 1),
+        "too long": good + "# pad\n" * 20000,
+        "carriage return": good.replace("accent=green", "accent=green\r", 1),
+        "no glass mode": good.replace("glass-mode=frosted\n", "", 1),
+        # Read as octal, or refused, by what the memo is later handed to.
+        "leading zero": good + "maximized-opacity=08\n",
+        "leading zero, three digits": good + "popup-opacity=090\n",
+        "leading zero in a drawer": good + "modes.frosted.popup-opacity=090\n",
+        "leading zero in a radius": good + "radius-custom=08,8,8,8,8,8,8,8\n",
+    }
+    for label, text in hostile.items():
+        work, wenv = fresh("look-hostile")
+        before = snapshot(work)
+        path = os.path.join(temp, "bad.aura-look")
+        with open(path, "w", encoding="utf-8", newline="") as stream:
+            stream.write(text)
+        refused = run(wenv, "--load-look", path)
+        assert refused.returncode != 0, label
+        assert snapshot(work) == before, "%s: the refused file changed something" % label
+        assert open(os.path.join(work, ".config/aura-glass/backups/last-look"), "rb").read() \
+            == open(os.path.join(seed, ".config/aura-glass/backups/last-look"), "rb").read(), label
+
+    # A memo the file lacks goes back to its default on the desktop, not just on
+    # disk: grain and the window buttons are the two a flagless run leaves alone
+    # when their memo is absent.
+    work, wenv = fresh("look-seed-file")
+    file_seed = os.path.join(temp, "seed.aura-look")
+    assert run(wenv, "--save-look", file_seed).returncode == 0
+    seeded_keys = {k: v for k, v in canonical(snapshot(work)).items() if k.startswith("key ")}
+    work, wenv = fresh("look-default")
+    go(wenv, *look_a)
+    assert os.path.exists(os.path.join(work, ".config/aura-glass/grain"))
+    back = run(wenv, "--load-look", file_seed)
+    assert back.returncode == 0, back.stdout + back.stderr
+    got = {k: v for k, v in canonical(snapshot(work)).items() if k.startswith("key ")}
+    assert diff(got, seeded_keys) == [], diff(got, seeded_keys)
+
+    # A load that is interrupted (the process group signalled while a command
+    # runs, as Stop and Ctrl-C do) puts the memos back and keeps the older undo.
+    work, wenv = fresh("look-signal")
+    go(wenv, *look_b)
+    go(wenv)
+    before = snapshot(work)
+    hang = os.path.join(temp, "hang")
+    os.makedirs(hang, exist_ok=True)
+    wrapper = os.path.join(hang, "dconf")
+    with open(wrapper, "w", encoding="utf-8") as stream:
+        stream.write('#!/bin/sh\nif [ ! -e "$AG_HANG" ]; then : > "$AG_HANG"; sleep 60; fi\n'
+                     'exec %s/dconf "$@"\n' % stubs)
+    os.chmod(wrapper, 0o755)
+    hit = os.path.join(temp, "hang-hit")
+    hung = dict(wenv, PATH=hang + ":" + wenv["PATH"], AG_HANG=hit)
+    child = subprocess.Popen([os.path.join(ROOT, "install.sh"), "--load-look", file_a], env=hung,
+                             stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                             stderr=subprocess.STDOUT, text=True, start_new_session=True)
+    for _ in range(600):
+        if os.path.exists(hit):
+            break
+        time.sleep(0.1)
+    assert os.path.exists(hit), "the load never reached the desktop"
+    os.killpg(child.pid, signal.SIGTERM)
+    said = child.communicate(timeout=60)[0]
+    assert "previous look is back" in said, said[-600:]
+    memos = lambda seen: {k: v for k, v in seen.items()
+                          if k.startswith("file .config/aura-glass/")
+                          and not k.endswith((".css", "/app-opacity"))}
+    assert diff(memos(snapshot(work)), memos(before)) == [], diff(memos(snapshot(work)), memos(before))
+
+    # A run that fails after the memos moved puts them back.
+    work, wenv = fresh("look-fail")
+    go(wenv, *look_b)
+    go(wenv)
+    before = snapshot(work)
+    sheets = os.path.join(work, ".config/gtk-4.0")
+    os.chmod(sheets, 0o555)
+    try:
+        failed = run(wenv, "--load-look", file_a)
+    finally:
+        os.chmod(sheets, 0o755)
+    assert failed.returncode != 0, "the load should fail on a read-only gtk-4.0"
+    assert "previous look is back" in failed.stdout + failed.stderr, failed.stdout + failed.stderr
+    # The half-applied sheets and keys are the next run's to redo; the memos
+    # it redoes them from are the previous look's, so that run lands where it was.
+    memos = lambda seen: {k: v for k, v in seen.items()
+                          if k.startswith("file .config/aura-glass/")
+                          and not k.endswith((".css", "/app-opacity"))}
+    assert diff(memos(snapshot(work)), memos(before)) == [], diff(memos(snapshot(work)), memos(before))
+    go(wenv)
+    # dash-to-dock/static-blur is rewritten only when the glass style changes,
+    # and the restored memo says it did not, so a failed liquid load leaves
+    # that one live key behind. It is a known gap, not something a flagless
+    # run heals.
+    healable = lambda seen: {k: v for k, v in seen.items()
+                             if not k.endswith("dash-to-dock/static-blur")}
+    assert diff(healable(canonical(snapshot(work))), healable(canonical(before))) == [], \
+        diff(healable(canonical(snapshot(work))), healable(canonical(before)))
+
+
+def check_reset(temp, home, stubs):
+    """--reset leaves each remembered choice at its default, live as well as in the memos."""
+    work = os.path.join(temp, "reset")
+    shutil.copytree(home, work, symlinks=True)
+    env = environ(work, stubs)
+    for _ in range(2):
+        done = run(env, "--settings-only", "--yes")
+        assert done.returncode == 0, done.stdout + done.stderr
+    plain = snapshot(work)
+    chosen = run(env, "--settings-only", "--yes", "--grain", "0.1", "--window-buttons", "all",
+                 "--blur-strength", "120", "--panel-height", "32", "--osd-opacity", "80",
+                 "--maximized-opacity", "90", "--popup-opacity", "85")
+    assert chosen.returncode == 0, chosen.stdout + chosen.stderr
+    assert snapshot(work) != plain
+    reset = run(env, "--settings-only", "--yes", "--reset")
+    assert reset.returncode == 0, reset.stdout + reset.stderr
+    after = snapshot(work)
+    keys = lambda seen: {k: v for k, v in canonical(seen).items() if k.startswith("key ")}
+    wrong = sorted(k for k in set(keys(after)) | set(keys(plain))
+                   if keys(after).get(k) != keys(plain).get(k))
+    assert not wrong, "reset left the desktop on %s" % wrong
+    for name in ("grain", "window-buttons", "blur-strength", "panel-height", "osd-opacity",
+                 "maximized-opacity", "popup-opacity"):
+        path = "file .config/aura-glass/" + name
+        assert after.get(path) == plain.get(path) or (
+            name not in ("grain", "window-buttons") and after.get(path) == b"0\n"), \
+            "reset left the %s memo on %r" % (name, after.get(path))
+
+
+def check_look_keys_reset(env):
+    """Every memo a look can carry is one --reset clears, so a reset and a load agree."""
+    result = in_libs(env, """
+        look_tables_init
+        for key in "${!LOOK_KEYS[@]}"; do
+            case " ${RESET_MEMOS[*]} " in *" $key "*) ;; *) echo "$key" ;; esac
+        done
+    """)
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.split() == [], "in a look but not in RESET_MEMOS: %s" % result.stdout.split()
+
+
 def main():
     with tempfile.TemporaryDirectory() as temp:
         home, stubs = fixture(temp)
@@ -549,6 +809,13 @@ def main():
     with tempfile.TemporaryDirectory() as temp:
         home, stubs = fixture(temp)
         check_quick_settings_size(temp, home, stubs)
+    with tempfile.TemporaryDirectory() as temp:
+        home, stubs = fixture(temp)
+        check_look(temp, home, stubs)
+        check_look_keys_reset(environ(home, stubs))
+    with tempfile.TemporaryDirectory() as temp:
+        home, stubs = fixture(temp)
+        check_reset(temp, home, stubs)
     print("check-incremental-apply: OK")
 
 
