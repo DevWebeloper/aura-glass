@@ -40,6 +40,7 @@ run_incremental_apply() {
             cursor-size) apply_cursor_size; gdm_look=1 ;;
             window-buttons) apply_window_buttons ;;
             blur-pipelines) apply_blur_pipelines ;;
+            grain) apply_grain ;;
             app-blur) apply_app_blur ;;
             css) if [ "$look_ran" = 0 ]; then install_css; fi ;;
             app-opacity) apply_app_opacity ;;

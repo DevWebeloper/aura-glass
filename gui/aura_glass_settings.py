@@ -287,6 +287,20 @@ BLUR_BRIGHTNESS_MARKS = [
 
 BLUR_BRIGHTNESS_SNAP = 4
 
+# --grain is 0-1 in install.sh (the noise value in Blur My Shell's pipelines),
+# shown here as a percentage in whole steps. Zero is the shipped default, so the
+# bar's one mark is where it comes back to.
+GRAIN_MARKS = [(0, "off")]
+GRAIN_SNAP = 0
+
+# The adaptive profiles `aura-glass-adaptive profile` takes, in the words the
+# top bar menu uses (_profileLabels in the helper extension.js).
+ADAPTIVE_PROFILES = [
+    ("auto", "Auto"),
+    ("full", "Frost Glass"),
+    ("performance", "Performance"),
+]
+
 # --popup-opacity, in the windows' own unit: POPUP_OPACITY_MIN and
 # POPUP_OPACITY_MAX in lib/steps-css.sh, the same range as the windows' bar.
 POPUP_OPACITY_MIN = 70
@@ -659,7 +673,8 @@ SEARCH_INDEX = {
              "search", "colour", "color", "maximized",
              "transparency", "popup blur", "window blur", "scope",
              "notification", "notifications", "banner", "brightness",
-             "top bar", "panel", "height", "lock screen", "advanced"],
+             "top bar", "panel", "height", "lock screen", "advanced",
+             "grain", "film grain", "noise"],
     "animations": ["animation", "speed", "fast", "slow", "smooth", "motion",
                    "minimize", "maximize", "open", "close"],
     "appearance": ["accent", "colour", "color", "font", "icon", "cursor",
@@ -672,7 +687,8 @@ SEARCH_INDEX = {
     "radius": ["corner", "rounding", "square", "rounded", "pill"],
     "apps": ["allow", "block", "per-app", "whitelist", "blacklist",
              "patterns", "wildcard", "window class",
-             "games", "fullscreen games", "blur this app", "window menu"],
+             "games", "fullscreen games", "blur this app", "window menu",
+             "adaptive profile", "profile", "auto"],
     "extensions": ["gnome extensions", "blur my shell", "space-bar",
                   "custom osd", "open bar"],
     "packages": ["icon pack", "cursor pack", "remove pack", "disk"],
@@ -703,7 +719,8 @@ SEARCH_TABS = {
         "apps": ["allow", "block", "per-app", "whitelist", "blacklist",
                  "blur this app", "window menu"],
         "patterns": ["patterns", "wildcard", "window class"],
-        "games": ["games", "fullscreen games"],
+        "games": ["games", "fullscreen games", "adaptive profile", "profile",
+                  "auto"],
     },
 }
 
@@ -763,6 +780,8 @@ FLAG_LABELS = {
     "--maximized-panel-tint-color": ("glass", "Maximized top bar tint"),
     "--blur-strength": ("glass", "Blur amount"),
     "--blur-brightness": ("glass", "Brightness"),
+    "--grain": ("glass", "Film grain"),
+    "--no-grain": ("glass", "Film grain"),
     "--popup-opacity": ("glass", "Popups & notifications opacity"),
     "--maximized-opacity": ("glass", "Maximized windows blur opacity"),
     "--osd-opacity": ("glass", "Volume popup opacity"),
@@ -788,6 +807,7 @@ PLAN_ACTIONS = {
     "cursor-size": "the pointer size",
     "window-buttons": "the titlebar buttons",
     "blur-pipelines": "the blur amount and brightness",
+    "grain": "the film grain",
     "app-blur": "the per-app blur lists",
     "css": "the stylesheets",
     "app-opacity": "the window opacity",
@@ -1335,6 +1355,29 @@ def read_percent_memo(name, low=BLUR_STRENGTH_MIN, high=BLUR_STRENGTH_MAX):
     except ValueError:
         return 100
     return value if low <= value <= high else 100
+
+
+def read_grain_memo():
+    """The film grain memo as a whole percentage, 0 when missing or malformed.
+
+    install.sh writes it as given (0-1), so a hand-typed 0.125 is rounded to the
+    bar's step; the same rounding reads it back, which is what keeps an
+    untouched bar from sending a flag. Clamped to the range apply_grain takes.
+    """
+    try:
+        value = float(read_memo("grain", ""))
+    except ValueError:
+        return 0
+    if not math.isfinite(value):
+        return 0
+    return int(round(min(max(value, 0.0), 1.0) * 100))
+
+
+def read_adaptive_profile():
+    """The adaptive profile memo, with the worker's own default: anything
+    missing or unknown is auto (selected_profile in tools/aura_glass_adaptive.py)."""
+    value = read_memo("adaptive-profile", "")
+    return value if value in dict(ADAPTIVE_PROFILES) else "auto"
 
 
 def read_dir_memo(directory, name):
@@ -3084,6 +3127,9 @@ class Settings:
             self.scope = "all"
 
         self.popup_blur = read_memo("popup-blur", "1") != "0"
+        # A plain top-level memo, in no mode's drawer: it is the noise value in
+        # the pipelines blob, whichever mode is installed.
+        self.grain = read_grain_memo()
 
         if not self.glass_mode:
             # Derived exactly as glass_mode_from_state does in
@@ -3570,6 +3616,12 @@ class Settings:
             # "main", which is how install.sh is told to forget its own value.
             if self.blur_brightness != other.blur_brightness:
                 args += ["--blur-brightness", str(self.blur_brightness)]
+            # Not part of a mode's identity either, so the same plain
+            # comparison. Zero is --no-grain, the way "off" is spelled
+            # elsewhere in this list.
+            if self.grain != other.grain:
+                args += (["--grain", "%.2f" % (self.grain / 100)]
+                         if self.grain else ["--no-grain"])
             for sid, _title, _subtitle in BLUR_SURFACES:
                 if self.surface_strength[sid] != other.surface_strength[sid]:
                     args += ["--%s-blur-strength" % sid,
@@ -5850,7 +5902,7 @@ class Window(Adw.ApplicationWindow):
         self._top_bar_icon_row = Adw.SwitchRow(
             title="Aura Glass icon",
             subtitle="Its menu switches the adaptive profile. While hidden, "
-                     "use aura-glass-adaptive profile in a terminal",
+                     "set it under Per-app blur, Games",
             active=self._applied.top_bar_icon)
         self._top_bar_icon_row.connect("notify::active", self._on_changed,
                                        "top_bar_icon")
@@ -6432,6 +6484,7 @@ class Window(Adw.ApplicationWindow):
     def _on_mode_settled(self):
         self._mode_watch_timer = 0
         self._sync_mode_status()
+        self._sync_adaptive_profile_row()
         self._follow_outside_mode_change()
         return False
 
@@ -6573,6 +6626,16 @@ class Window(Adw.ApplicationWindow):
         self._glass_brightness_scale = brightness
         glass.add(self._slider_row(
             "Brightness", "Lower is darker", brightness))
+
+        grain = self._percent_scale(
+            0, 100, GRAIN_MARKS, 10, GRAIN_SNAP, self._applied.grain, step=1)
+        grain.connect("value-changed", self._on_percent_changed)
+        self._grain_scale = grain
+        # Named, because only their pipelines carry a noise effect for
+        # apply_grain to set: windows, popups and the dock have none.
+        glass.add(self._slider_row(
+            "Film grain", "Fine noise on the top bar, overview and lock screen",
+            grain))
 
         # Opaque windows are stored as a flat "0" and show as 100%: the bar's
         # top is what that looks like, and _current keeps the "0" until the
@@ -8225,7 +8288,26 @@ class Window(Adw.ApplicationWindow):
             self._app_installed_group.add(row)
             self._app_rows[wm] = row
 
-        # ---- fullscreen performance games ---------------------------------
+        # ---- adaptive profile and fullscreen performance games ------------
+        # Written the moment it changes, like the games list, and re-read when
+        # the top bar menu or the command line moves it (_on_mode_settled).
+        self._adaptive_profile_guard = False
+        self._adaptive_profile_row = Adw.ComboRow(
+            title="Profile",
+            subtitle="Auto pauses blur on battery, under a busy GPU and "
+                     "in the fullscreen games below")
+        profile_model = Gtk.StringList()
+        for _id, label in ADAPTIVE_PROFILES:
+            profile_model.append(label)
+        self._adaptive_profile_row.set_model(profile_model)
+        self._adaptive_profile_row.connect(
+            "notify::selected", self._on_adaptive_profile_selected)
+        self._adaptive_profile_group = Adw.PreferencesGroup(
+            title="Adaptive profile",
+            description="Takes effect at once, without Apply.")
+        self._adaptive_profile_group.add(self._adaptive_profile_row)
+        self._sync_adaptive_profile_row()
+
         self._adaptive_games = self._load_adaptive_games()
         self._adaptive_game_rows = {}
         self._adaptive_open_rows = {}
@@ -8278,6 +8360,7 @@ class Window(Adw.ApplicationWindow):
         # Its own tab because it is its own list: the blur lists wait for Apply,
         # and this one is written the moment it changes.
         games_tab = Adw.PreferencesPage(vexpand=True)
+        games_tab.add(self._adaptive_profile_group)
         games_tab.add(self._adaptive_games_group)
         games_tab.add(self._adaptive_open_group)
 
@@ -8726,6 +8809,39 @@ class Window(Adw.ApplicationWindow):
                                          "aura-glass-adaptive"), *args]
         return None
 
+    def _sync_adaptive_profile_row(self):
+        """Put the row on the memo, without sending it back to the worker."""
+        self._adaptive_profile_row.set_sensitive(
+            self._adaptive_argv("refresh") is not None)
+        self._adaptive_profile_guard = True
+        self._adaptive_profile_row.set_selected(
+            [i for i, _l in ADAPTIVE_PROFILES].index(read_adaptive_profile()))
+        self._adaptive_profile_guard = False
+
+    def _on_adaptive_profile_selected(self, row, _param):
+        if self._adaptive_profile_guard:
+            return
+        argv = self._adaptive_argv(
+            "profile", ADAPTIVE_PROFILES[row.get_selected()][0])
+        if argv is None:
+            return
+
+        # Re-read when it ends, not only when the memo moves: a command that
+        # failed writes nothing, and the row would stay on a profile that is not
+        # in force.
+        def finished(process, result):
+            try:
+                process.wait_finish(result)
+            except GLib.Error:
+                pass
+            self._sync_adaptive_profile_row()
+
+        try:
+            Gio.Subprocess.new(argv, Gio.SubprocessFlags.NONE).wait_async(
+                None, finished)
+        except GLib.Error:
+            self._sync_adaptive_profile_row()
+
     def _sync_adaptive_game_rows(self):
         for row in list(self._adaptive_game_rows.values()):
             self._adaptive_games_group.remove(row)
@@ -9112,6 +9228,7 @@ class Window(Adw.ApplicationWindow):
             s.panel_tint = tints["panel"]
             s.maximized_panel_tint = tints["maximized"]
             performance = self._applied.modes["performance"]
+            s.grain = self._applied.grain
             s.blur_strength = performance["blur_strength"]
             s.blur_brightness = performance["blur_brightness"]
             s.surface_strength = dict(performance["surface_strength"])
@@ -9133,6 +9250,7 @@ class Window(Adw.ApplicationWindow):
                 self._strength_scales[s.glass_mode].get_value()))
             s.blur_brightness = int(round(
                 self._glass_brightness_scale.get_value()))
+            s.grain = int(round(self._grain_scale.get_value()))
             s.surface_strength = {
                 sid: self._surface_value(sid, "strength")
                 for sid, _t, _s in BLUR_SURFACES}
@@ -9416,6 +9534,7 @@ class Window(Adw.ApplicationWindow):
             else level_to_percent(frosted["transparency"]))
         self._popup_row.set_active(frosted["popup_blur"])
         self._glass_brightness_scale.set_value(frosted["blur_brightness"])
+        self._grain_scale.set_value(self._applied.grain)
 
 
         performance = self._applied.modes["performance"]

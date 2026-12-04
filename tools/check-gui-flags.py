@@ -27,6 +27,7 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "gui"))
@@ -64,6 +65,7 @@ def state(**kw):
     s.maximized_panel_tint = kw.get("maximized_panel_tint", "main")
     s.blur_strength = kw.get("blur_strength", 100)
     s.blur_brightness = kw.get("blur_brightness", 100)
+    s.grain = kw.get("grain", 0)
     s.surface_strength = dict(MAIN, **kw.get("surface_strength", {}))
     s.surface_brightness = dict(MAIN, **kw.get("surface_brightness", {}))
     s.popup_opacity = kw.get("popup_opacity", "main")
@@ -439,6 +441,16 @@ CASES = [
      state(animation_speed={"window": 100, "notification": 100, "menu": 200}),
      ["--menu-animation-speed", "200"]),
 
+    ("film grain up", FROSTED, state(grain=12), ["--grain", "0.12"]),
+
+    ("film grain untouched", state(grain=12), state(grain=12), []),
+
+    ("film grain back to none", state(grain=12), FROSTED, ["--no-grain"]),
+
+    ("film grain is not sent in Performance", PERFORMANCE,
+     state(glass_mode="performance", blur=False, transparency="1.00",
+           scope="none", popup_blur=False, grain=40), []),
+
     ("maximized windows follow the others", FROSTED,
      state(maximized_blur="dynamic"), ["--maximized-blur", "dynamic"]),
 
@@ -803,6 +815,8 @@ PLAN_CASES = [
      ("Quick apply", "Updates only the accent and the pointer, in a second or two")),
     ({"actions": ["css", "app-opacity"], "fallback_reason": None},
      ("Quick apply", "Updates only the stylesheets and the window opacity, in a second or two")),
+    ({"actions": ["grain"], "fallback_reason": None},
+     ("Quick apply", "Updates only the film grain, in a second or two")),
     ({"actions": ["full"], "fallback_reason": "unclassified flag: --blur-strength"},
      ("Full reapply", "Reapplies the preset, the CSS and the gsettings: Blur amount needs one")),
     ({"actions": ["full"], "fallback_reason": "installed source fingerprint is absent or changed"},
@@ -859,6 +873,33 @@ lib_surfaces = [e.split(":")[0] for e in m.group(1).split()] if m else []
 if lib_surfaces != [sid for sid, _t, _s in gui.BLUR_SURFACES]:
     failures.append("surfaces: lib/steps-dconf.sh has %r, the window %r"
                     % (lib_surfaces, [sid for sid, _t, _s in gui.BLUR_SURFACES]))
+
+# The film grain memo is 0-1 in install.sh and a whole percentage here. A value
+# the bar wrote must read back as the same bar, so an Apply that changed nothing
+# sends nothing; a memo that is not a number, or not a finite one, is none.
+GRAIN_MEMOS = (("0.12", 12), ("0.125", 12), ("0.5", 50), ("1", 100), ("0", 0),
+               ("", 0), ("0.004", 0), ("1.7", 100), ("-0.3", 0), ("abc", 0),
+               ("nan", 0), ("inf", 0))
+saved_conf = gui.CONF_DIR
+with tempfile.TemporaryDirectory() as conf:
+    gui.CONF_DIR = conf
+    if gui.read_grain_memo() != 0:
+        failures.append("grain memo: a missing memo should read 0")
+    for text, want in GRAIN_MEMOS:
+        with open(os.path.join(conf, "grain"), "w", encoding="utf-8") as fh:
+            fh.write(text + "\n")
+        got = gui.read_grain_memo()
+        if got != want:
+            failures.append("grain memo %r: read %r, want %r" % (text, got, want))
+    # What a flag the window sends writes back, read as the same bar.
+    for percent in (1, 12, 50, 100):
+        flag = state(grain=percent).flags_against(FROSTED)[1]
+        with open(os.path.join(conf, "grain"), "w", encoding="utf-8") as fh:
+            fh.write(flag + "\n")
+        if gui.read_grain_memo() != percent:
+            failures.append("grain round trip: %d%% sent as %s read back as %d%%"
+                            % (percent, flag, gui.read_grain_memo()))
+gui.CONF_DIR = saved_conf
 
 if failures:
     print("gui flag check FAILED\n")

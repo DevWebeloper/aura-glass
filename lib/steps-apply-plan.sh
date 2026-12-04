@@ -33,6 +33,9 @@ select_apply_actions() {
             # blob from dconf/core.ini's values (apply_blur_pipelines), so any
             # of them, alone or together, is that one step.
             --blur-strength|--blur-strength=*|--blur-brightness|--blur-brightness=*|--*-blur-strength|--*-blur-strength=*|--window-brightness|--window-brightness=*|--app-brightness|--app-brightness=*|--window-blur-brightness|--window-blur-brightness=*|--popup-brightness|--popup-brightness=*|--panel-brightness|--panel-brightness=*|--lockscreen-brightness|--lockscreen-brightness=*|--maximized-brightness|--maximized-brightness=*) _apply_add blur-pipelines ;;
+            # The noise value in the pipelines blob and its memo, nothing else
+            # (apply_grain), so it is one step whatever the blur sliders do.
+            --grain|--grain=*|--no-grain) _apply_add grain ;;
             --fullscreen-blur|--no-fullscreen-blur) _apply_add fullscreen-blur ;;
             --maximized-blur|--maximized-blur=*|--maximized-opacity|--maximized-opacity=*) _apply_add maximized-blur ;;
             --osd-device-name|--no-osd-device-name) _apply_add osd-device-name ;;
