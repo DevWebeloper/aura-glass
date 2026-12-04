@@ -91,7 +91,7 @@ implementation view.
 | `--window-blur-strength`, `--popup-blur-strength`, `--lockscreen-blur-strength`, `--maximized-blur-strength` `P\|main` | 25–200, or `main` (default): that surface's own blur amount, replacing `--blur-strength` for it. `maximized` is a window under `--maximized-blur static`, and its `main` is the windows' own value, not `--blur-strength`. `popup` is menus, Quick Settings and notifications; `lockscreen` is also the overview and the top bar, which share its pipeline. `--panel-blur-strength` is retired: accepted and ignored | `<surface>-blur-strength` | ✓ | `blur-pipelines` |
 | `--window-brightness` (`--app-brightness`, `--window-blur-brightness`), `--popup-brightness`, `--lockscreen-brightness`, `--maximized-brightness` `P\|main` | 50–100 (0–100 for `--maximized-brightness`), or `main` (default): that surface's own brightness, replacing `--blur-brightness` for it (`maximized`: the windows' own value). `--panel-brightness` is retired: accepted and ignored | `<surface>-blur-brightness` (legacy `window-brightness` 100 and `popup-brightness` 100/115 read as `main`, other legacy values as the override) | ✓ | `blur-pipelines` |
 | `--maximized-opacity P` | 0–100, default 100: how much of a maximized window's static blur shows | `maximized-opacity` | ✓ | `maximized-blur` |
-| `--grain N` / `--no-grain` | 0–1, default 0 | `grain` | | full |
+| `--grain N` / `--no-grain` | 0–1, default 0 | `grain` | | `grain` |
 | `--glass-style S` | `frosted` (default), `liquid`, `vibrant`, `tinted` (accent colour), `smoked`. Liquid: the dock alone, and makes its blur static; the top bar stays frosted. The others: pipeline `lock screen`, so top bar, overview and lock screen together; the dock stays frosted | `glass-style` | | full |
 | `--liquid-windows` / `--no-liquid-windows` | off. Liquid or vibrant behind app windows too (ignored under tinted and smoked); makes `[applications] static-blur` true | `liquid-windows` | | full |
 | `--fullscreen-blur` / `--no-fullscreen-blur` | off. On keeps the window blur behind a fullscreen window; off drops it and puts the window at opacity 255 (`[applications] unblur-when-fullscreen`) | `fullscreen-blur` | | `fullscreen-blur` |
@@ -127,6 +127,7 @@ implementation view.
 | `app-blur` | `apply_app_blur` |
 | `css` | `install_css` (the whole CSS pipeline + `aura-glass-apply`) |
 | `maximized-blur` | `apply_maximized_blur` |
+| `grain` | `apply_grain` |
 | `glass-style` | `apply_glass_style` (an accent edit under the tinted style) |
 | `animation-speed` | `apply_animation_speed` (the three memos; the helper picks them up live) |
 | `adaptive-blur` | `apply_adaptive_blur active\|restore` |
