@@ -142,12 +142,21 @@ Performance mode before playing games. Fully applies at the next login.
 behind Files and every other blurred window too. Those then blur the wallpaper, not the window under them.
 Changes can be previewed live and are applied with one button.
 
+**Save, share and undo your look.** `./install.sh --save-look my.aura-look` writes
+your colours, glass, corners, sizes and animation pace to a small text file.
+(In the settings app: Appearance, **Your look**.) `--load-look my.aura-look` puts that look on this install, and `--undo-look`
+goes back to the look before the last change (run it again to redo). The file is
+checked whole before anything moves, and a look that cannot be applied leaves
+yours as it was. Icons, cursors, fonts and the app blur lists are not part of a
+look. Each of the three flags runs alone, with no other setting flag.
+
 ## Handy commands
 
 ```bash
 aura-glass-apply                     # re-splice the CSS after a theme/upstream update (offline, instant)
 ./install.sh --settings-only -y      # re-apply settings without re-downloading anything
 ./install.sh --dry-run               # show what a run would do, change nothing
+./install.sh --save-look FILE        # save your look; --load-look FILE and --undo-look use it
 ./install.sh --help                  # every option
 aura-glass-ext list                  # the extension catalogue
 aura-glass-update-check              # is there a newer release?

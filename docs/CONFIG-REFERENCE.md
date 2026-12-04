@@ -19,7 +19,9 @@ implementation view.
 
 ### Run control
 
-`--reset` moves every remembered choice (`RESET_MEMOS` in `lib/steps-migrate.sh`) to `$C/backups/reset-<time>/` before anything reads a memo, so the run and the wizard start from defaults. A cancelled wizard puts them back. Machine state (`repo-path`, stamps, `bms-ref`, GDM records) stays.
+`--reset` moves every remembered choice (`RESET_MEMOS` in `lib/steps-migrate.sh`) to `$C/backups/reset-<time>/` before anything reads a memo, so the run and the wizard start from defaults. A cancelled wizard puts them back. Machine state (`repo-path`, stamps, `bms-ref`, GDM records) stays. Two look memos stay on purpose: `tray-icon-size` (what the display's density last wrote, so a reset must not make the next run read a hand-set tray as unchanged) and `accent-from-wallpaper` (it records an extension switch `aura-glass-ext` flipped, which a reset does not touch).
+
+A memo a reset moved aside is named in `CLEARED_MEMOS` for the rest of the run. The three `apply_*` functions that do nothing when no memo exists (`apply_grain`, `apply_window_buttons`, `apply_cursor_size`) read it through `memo_cleared` (`lib/steps-dconf.sh`) and put the default back: grain `0`, `button-layout` reset, `cursor-size` reset and the GTK `settings.ini` copies rewritten. On any other run `CLEARED_MEMOS` is empty, so a flagless run on an install that never chose them touches nothing.
 
 | Flag | Effect |
 |---|---|
@@ -34,6 +36,9 @@ implementation view.
 | `--deps-only` | Install missing dependencies, then exit (needs root). |
 | `--progress-window` | Full install only: open the progress window (`gui/aura_glass_install_progress.py`) beside the terminal. On by itself after the GTK wizard. Not memoed. |
 | `--verify` | Check an existing install (`verify_install`) and exit, 1 if a check failed. Resolves like a flagless run. |
+| `--save-look FILE` (`=FILE`) | Write the look to FILE and exit. See §1.5. |
+| `--load-look FILE` (`=FILE`) | Put the look in FILE on this install, then retune. Implies `--settings-only -y --no-deps`. See §1.5. |
+| `--undo-look` | `--load-look` from `$C/backups/last-look`. Dies "nothing to undo" without one. See §1.5. |
 | `--progress-dir DIR` | Private to the progress window's "Check again": `--verify` appends its check events to `DIR/events`. |
 | `--no-deps` | Never touch the package manager. |
 | `--force` | Reinstall what's present and **reload the dconf preset** over existing extension settings. |
@@ -145,6 +150,79 @@ Any other flag makes the action `full`, and so does `--glass-mode`, which moves 
 setting at once. So does having no `$C/installed-parts`, or a change to a file no part
 claims. Any local part out of date runs too; see ARCHITECTURE, "Parts".
 `check-incremental-apply.py` compares every class against the full retune.
+
+### 1.5 Look files (`lib/steps-look.sh`)
+
+`--save-look`, `--load-look` and `--undo-look` are three runs of their own.
+Only one may be typed. Beside it only `--settings-only`, `-y`, `-n`,
+`--no-deps` and `--progress-window` are allowed; any other flag (`--reset`
+and `--incremental` included) dies with "cannot be combined with". A load or
+undo has no Incr. class: it is always the full `--settings-only` retune.
+
+- **Save.** Collects the memos on disk that pass the load checks, writes the
+  header and the sorted lines to a temp file in FILE's directory, then `mv`
+  (0644). Refuses a directory, a missing parent, and an install with no
+  `glass-mode` memo. Prints the path. Changes nothing else. `--dry-run` says
+  what it would write.
+- **Load.** Checks the whole file first (`look_parse`) and dies at the first
+  fault naming its line, before anything changes. Then it keeps a raw copy of
+  the look memos, replaces them, sets `GLASS_MODE` to the file's and marks it
+  explicit (as if `--glass-mode` was typed, so a mode switch does the same work
+  as a real one), and carries on as the retune. If the run then fails, the old
+  memos are put back and it says so. `--dry-run` lists each `set` and `remove`
+  and stops.
+- **Replace rules.** A look memo the file lacks is removed and lands on its
+  default live (`CLEARED_MEMOS`, §1 Run control). The two retired brightness
+  memos (`window-brightness`, `popup-brightness`) are removed too: the
+  per-surface brightness reads them whenever its own memo is absent. Each
+  mode drawer is deleted and rewritten from the file's `modes.<mode>.` lines;
+  a mode the file says nothing about is seeded as a mode never used is (frosted
+  from the new top-level memos, performance from its constants). Excluded
+  top-level memos are never touched. Retired keys an older version left in a
+  drawer go with the drawer; nothing reads them.
+- **Undo.** Every run that goes through `install.sh` and writes memos
+  (`remembering()`: not a preview, not adaptive, not `--dry-run`) records the
+  look as it was at the start. If the look changed, even in a run that then
+  failed, that record is moved to `$C/backups/last-look` (temp file, `mv`, 0644, directory
+  created if missing). A run that changed nothing leaves the older one, so
+  Undo goes back over the last real change. Undo is itself such a run, so undo
+  twice is redo. A first install (no `glass-mode` memo at the start) writes
+  none. A `--reset` run and a load write one like any other.
+
+**File format.** Line 1 is exactly `# aura-glass-look 1`. Then `key=value`
+lines, sorted; `#` comment lines and blank lines are allowed. Max 64 KiB and
+400 lines, no CR, no NUL, no repeated key. A key is a top-level memo name or
+`modes.frosted.<key>` / `modes.performance.<key>` (a drawer key only: the
+`modes/<mode>/` list in §2). The file needs a `glass-mode` line, and
+`radius-custom` goes with `radius-preset=custom` and with nothing else.
+
+This is a security boundary. Memos are later pasted unquoted into
+`python3 -c` snippets, so a value must be a number or a keyword. `LOOK_KEYS`
+holds one anchored regex per key, built from the same tables the flags use
+(`VALID_ACCENTS`, `RADIUS_PRESETS`, the blur and opacity bounds), and numbers
+are range-checked as the flag does: a value the flag would refuse is refused
+here. Nothing from the file is evaluated, sourced or turned into a path before
+it matched.
+
+| In a look | Why |
+|---|---|
+| `glass-mode`, `accent`, `glass-style`, `liquid-windows`, `radius-preset`, `radius-custom`, `app-transparency` | colour, material, corners |
+| `app-tint-color`, `shell-tint-color`, `dock-tint-color`, `panel-tint-color`, `maximized-panel-tint-color`, `osd-tint` | colours |
+| `blur-strength`, `blur-brightness`, `{window,popup,lockscreen,maximized}-blur-{strength,brightness}` | glass |
+| `popup-opacity`, `maximized-opacity`, `maximized-panel-brightness`, `osd-opacity`, `osd-style`, `grain` | glass |
+| `window-blur`, `popup-blur`, `fullscreen-blur`, `maximized-blur`, `app-blur-scope` | where the glass is |
+| `window-animation-speed`, `notification-animation-speed`, `menu-animation-speed`, `smooth-animations` | pace |
+| `panel-height`, `top-bar-icon`, `titlebutton-style`, `quick-settings-size`, `window-buttons` | sizes and shapes |
+| `modes.<mode>.<key>` for the drawer keys (tints, `app-transparency`, `osd-*`, `app-blur-scope`, `popup-blur`, blur and opacity amounts) | the same memos per mode |
+
+| Not in a look | Why |
+|---|---|
+| `icon-pack`, `icons`, `cursor-pack`, `cursor-size`, `font` | a `--settings-only` run does not install what they name |
+| `app-blur-allow`, `app-blur-block`, `adaptive-profile`, `adaptive-fullscreen-apps` | they name this machine's apps |
+| `window-menu`, `system-icons`, `osd`, `osd-device-name`, `bms-source`, updates, packs, GDM | install choices or machine state, not style |
+| `tray-icon-size` | what this display's density last wrote |
+| `accent-from-wallpaper` | records an extension switch `aura-glass-ext` flipped |
+| `app-opacity`, `notification-opacity`, `notification-blur`, `popup-brightness`, `window-brightness` | retired or derived, no longer written |
 
 ---
 
@@ -264,6 +342,8 @@ by `save_glass_mode_memos`.
 | `<name>.orig` | the file before Aura Glass first ran |
 | `<name>.absent` | there was no file. Uninstall deletes ours |
 | `<name>.stood-down` | a `.absent` file moved aside by the retired solid mode. Put back and removed by `migrate_solid_era` |
+| `reset-<time>/` | the memos a `--reset` moved aside. Copy one back to undo a reset |
+| `last-look` | the look as it was before the last run that changed it, in the look file format (§1.5). Written by `look_exit` at the end of a run, read by `--undo-look`. Uninstall removes it: a later install must not undo into this one's look |
 
 Names: `gnome-shell.css`, `gtk4-gtk.css`, `gtk4-gtk-dark.css`, `gtk3-gtk.css`.
 `gsettings_backup_once` keeps the original icon-theme, cursor-theme,

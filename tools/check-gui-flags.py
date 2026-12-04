@@ -936,6 +936,76 @@ with tempfile.TemporaryDirectory() as conf:
         failures.append("quick settings size: a missing memo should read normal")
 gui.CONF_DIR = saved_conf
 
+# Save look, Load look and Undo: the argv each one runs, and when the rows may
+# be pressed. Load and Undo are their own installer runs (they already mean
+# --settings-only --yes and install.sh refuses them next to --incremental or a
+# setting flag), so they must not get Apply's prefix; the file name is one argv
+# item behind an =, so a path that begins with a dash is not read as a flag and
+# nothing in it reaches a shell.
+REPO = "/repo"
+INSTALL = os.path.join(REPO, "install.sh")
+WEIRD = ("-x", "my look; rm -rf ~", "it's \"a\" $(look)", "a b\nc", "--undo-look")
+for name in WEIRD:
+    for action, flag in (("load", "--load-look=" + name),
+                         ("save", "--save-look=" + name)):
+        if gui.look_flag(action, name) != flag:
+            failures.append("look flag %s %r: got %r, want %r"
+                            % (action, name, gui.look_flag(action, name), flag))
+    want = ["bash", INSTALL, "--load-look=" + name]
+    if gui.installer_argv(REPO, [gui.look_flag("load", name)]) != want:
+        failures.append("load argv for %r: got %r, want %r" % (
+            name, gui.installer_argv(REPO, [gui.look_flag("load", name)]), want))
+if gui.look_flag("undo") != "--undo-look":
+    failures.append("undo flag: got %r" % gui.look_flag("undo"))
+if gui.installer_argv(REPO, ["--undo-look"]) != ["bash", INSTALL, "--undo-look"]:
+    failures.append("undo argv: got %r" % gui.installer_argv(REPO, ["--undo-look"]))
+apply_argv = gui.installer_argv(REPO, ["--accent", "blue"])
+if apply_argv != ["bash", INSTALL, "--settings-only", "--incremental", "--yes",
+                  "--accent", "blue"]:
+    failures.append("apply argv: got %r" % apply_argv)
+if not gui.is_look_run(["--load-look=x"]) or not gui.is_look_run(["--undo-look"]) \
+        or gui.is_look_run(["--save-look=x"]) or gui.is_look_run(["--accent", "x"]):
+    failures.append("is_look_run: Load and Undo are installer runs, Save and "
+                    "Apply's flags are not")
+
+# Where Undo looks is where install.sh writes: BACKUP_DIR in lib/steps.sh, and
+# the file name the installer's snapshot is given.
+with open(os.path.join(ROOT, "lib", "steps.sh"), encoding="utf-8") as fh:
+    steps = fh.read()
+if not re.search(r'^BACKUP_DIR="\$CONF_DIR/backups"$', steps, re.M):
+    failures.append("undo snapshot: BACKUP_DIR is no longer $CONF_DIR/backups, "
+                    "so the window's last_look_path is looking in the wrong place")
+gui.CONF_DIR = "/home/x/.config/aura-glass"
+if gui.last_look_path() != "/home/x/.config/aura-glass/backups/last-look":
+    failures.append("last_look_path: got %r" % gui.last_look_path())
+gui.CONF_DIR = saved_conf
+
+# The rows follow the Apply button: a pending change, a run and a live preview
+# each switch them off, and Undo also needs a snapshot to go back to.
+PENDING = state(grain=5).flags_against(FROSTED)
+if not PENDING or state().flags_against(FROSTED):
+    failures.append("look rows: the pending fixture is not pending, or the "
+                    "clean one is")
+for pending, running, preview, undo, want in (
+        (False, False, False, True, (True, None, True)),
+        (False, False, False, False, (True, None, False)),
+        (bool(PENDING), False, False, True, "blocked"),
+        (False, True, False, True, "blocked"),
+        (False, False, True, True, "blocked")):
+    got = gui.look_rows_state(pending, running, preview, undo)
+    if want == "blocked":
+        if got[0] or got[2] or not got[1]:
+            failures.append("look rows pending=%s running=%s preview=%s: "
+                            "got %r, want everything off with a reason"
+                            % (pending, running, preview, got))
+    elif got != want:
+        failures.append("look rows pending=%s running=%s preview=%s undo=%s: "
+                        "got %r, want %r" % (pending, running, preview, undo,
+                                             got, want))
+if gui.look_rows_state(True, False, False, True)[1] != \
+        "Apply or undo your pending changes first":
+    failures.append("look rows: the pending reason is not the one in the brief")
+
 if failures:
     print("gui flag check FAILED\n")
     for f in failures:

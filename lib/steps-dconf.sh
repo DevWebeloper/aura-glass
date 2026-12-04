@@ -1507,6 +1507,19 @@ PY
     ok "OSD preset saved as Custom OSD's Default profile"
 }
 
+# Whether this run just cleared NAME's memo (--reset moving it aside, or a look
+# that does not have it). The apply_* functions that do nothing when no memo
+# exists, because the value they set is shared with GNOME's own settings, use
+# it to tell "never chosen, leave it" from "chosen and now forgotten, put the
+# default back". Empty on every other run, so a flagless run on an install that
+# never chose them still touches nothing.
+memo_cleared() {
+    case "${CLEARED_MEMOS:-}" in
+        *" $1 "*) return 0 ;;
+    esac
+    return 1
+}
+
 # Blur My Shell's noise effect lays film grain over every blurred surface. It
 # is generated per physical pixel and its strength is not scaled by anything,
 # so how it reads depends on the panel and the GPU: the value that gives a
@@ -1520,6 +1533,12 @@ apply_grain() {
     local want="${GRAIN:-}" memo="$CONF_DIR/grain"
     if [ -z "$want" ] && [ -f "$memo" ]; then
         want="$(cat "$memo" 2>/dev/null || true)"
+    fi
+    # No memo is "leave it", except right after one was cleared (--reset, or a
+    # look without grain): then the answer is the shipped 0.0, or the old
+    # strength would stay live with nothing left to say it was chosen.
+    if [ -z "$want" ] && memo_cleared grain; then
+        want=0
     fi
     [ -n "$want" ] || return 0
 
@@ -1981,6 +2000,10 @@ apply_window_buttons() {
     if [ -z "$want" ] && [ -f "$memo" ]; then
         want="$(cat "$memo" 2>/dev/null || true)"
     fi
+    if [ -z "$want" ] && memo_cleared window-buttons; then
+        run gsettings reset org.gnome.desktop.wm.preferences button-layout
+        return 0
+    fi
     [ -n "$want" ] || return 0
 
     # appmenu is a dead token — the shell dropped the app menu in 3.32 — but it
@@ -2053,6 +2076,17 @@ apply_cursor_size() {
     local want="${CURSOR_SIZE:-}" memo="$CONF_DIR/cursor-size"
     if [ -z "$want" ] && [ -f "$memo" ]; then
         want="$(cat "$memo" 2>/dev/null || true)"
+    fi
+    if [ -z "$want" ] && memo_cleared cursor-size; then
+        run gsettings reset org.gnome.desktop.interface cursor-size
+        want="$(gsettings get org.gnome.desktop.interface cursor-size 2>/dev/null || true)"
+        if [ "${DRY_RUN:-0}" != 1 ] && [ -n "$want" ]; then
+            [ ! -f "$HOME/.config/gtk-3.0/settings.ini" ] \
+                || set_gtk_ini_key "$HOME/.config/gtk-3.0/settings.ini" gtk-cursor-theme-size "$want"
+            [ ! -f "$HOME/.config/gtk-4.0/settings.ini" ] \
+                || set_gtk_ini_key "$HOME/.config/gtk-4.0/settings.ini" gtk-cursor-theme-size "$want"
+        fi
+        return 0
     fi
     [ -n "$want" ] || return 0
 
