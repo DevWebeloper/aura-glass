@@ -6415,25 +6415,7 @@ class Window(Adw.ApplicationWindow):
         paused.add(self._game_mode_paused_row)
         page.add(paused)
 
-        # Joydesk has its own settings window; it opens rather than its keys
-        # being copied here. Turning it on or off stays on the Extensions
-        # page.
-        joydesk = Adw.PreferencesGroup(
-            title="Controller on the desktop",
-            visible=any(os.path.isdir(os.path.join(d, JOYDESK_UUID))
-                        for d in (os.path.join(GLib.get_user_data_dir(),
-                                               "gnome-shell", "extensions"),
-                                  "/usr/share/gnome-shell/extensions")))
-        joy_row = Adw.ActionRow(
-            title="Joydesk",
-            subtitle="Pointer speed, buttons, the on-screen keyboard and "
-                     "pausing during games")
-        joy = Gtk.Button(label="Settings…", valign=Gtk.Align.CENTER)
-        joy.connect("clicked", self._on_joydesk_settings)
-        joy_row.add_suffix(joy)
-        joydesk.add(joy_row)
-        page.add(joydesk)
-
+        page.add(self._build_joydesk_group())
         self._update_game_mode_tab()
         return page
 
@@ -6527,12 +6509,180 @@ class Window(Adw.ApplicationWindow):
 
         proc.communicate_utf8_async(None, None, done, None)
 
-    def _on_joydesk_settings(self, _button):
+    # Joydesk's own gsettings keys, shown here as Joydesk's prefs window
+    # shows them: (key, title, subtitle, (min, max, step) for a number or
+    # None for a switch). They save at once, like that window, and are
+    # Joydesk's own settings, not Aura Glass memos, so Apply never sends
+    # them. The rest of its settings stay in its own window (All settings).
+    JOYDESK_ROWS = (
+        ("pointer-speed", "Pointer speed",
+         "How fast the pointer moves with the stick pushed all the way",
+         (200, 4000, 100)),
+        ("scroll-speed", "Scroll speed",
+         "How fast pages scroll with the stick pushed all the way",
+         (2, 40, 1)),
+        ("swap-sticks", "Swap the sticks",
+         "Right stick moves the pointer, left stick scrolls", None),
+        ("natural-scroll", "Natural scrolling",
+         "Reverse the scroll direction of the stick", None),
+        ("auto-keyboard", "Open the on-screen keyboard by itself",
+         "When you click a text box with the controller", None),
+        ("pause-fullscreen", "Pause while a game is full screen",
+         "The game keeps every button press", None),
+        ("guide-leaves-game", "Leave a game with the middle button",
+         "Minimizes the game and shows the desktop. Steam uses this "
+         "button too", None),
+    )
+
+    def _build_joydesk_group(self):
+        """Joydesk, the controller extension: install it, turn it on or off,
+        its main settings, and its own settings window. Its state comes from
+        the shell (GetExtensionInfo) and follows ExtensionStateChanged, so
+        the rows say what is true now. Installing and turning on or off go
+        through the Extensions page's own paths (_on_ext_action,
+        _run_ext_toggle)."""
+        self._joy_settings = None
+        self._joy_syncing = False
         try:
-            Gio.Subprocess.new(["gnome-extensions", "prefs", JOYDESK_UUID],
-                               Gio.SubprocessFlags.NONE)
-        except GLib.Error as exc:
-            self._toasts.add_toast(Adw.Toast(title=exc.message))
+            self._shell_ext = Gio.DBusProxy.new_for_bus_sync(
+                Gio.BusType.SESSION, Gio.DBusProxyFlags.DO_NOT_AUTO_START,
+                None, "org.gnome.Shell", "/org/gnome/Shell",
+                "org.gnome.Shell.Extensions", None)
+            self._shell_ext.connect("g-signal", self._on_shell_ext_signal)
+        except GLib.Error:
+            self._shell_ext = None
+
+        group = Adw.PreferencesGroup(
+            title="Controller on the desktop",
+            description="Changes here apply at once.")
+        self._joy_group = group
+
+        self._joy_install_row = Adw.ActionRow(
+            title="Joydesk",
+            subtitle="Not installed. Use a game controller as mouse, keys "
+                     "and on-screen keyboard on the desktop")
+        install = Gtk.Button(label="Install…", valign=Gtk.Align.CENTER)
+        install.connect("clicked", self._on_ext_action, JOYDESK_UUID,
+                        "install")
+        self._joy_install_row.add_suffix(install)
+        group.add(self._joy_install_row)
+
+        self._joy_switch_row = Adw.SwitchRow(title="Use Joydesk")
+        self._joy_switch_row.connect("notify::active", self._on_joy_switch)
+        group.add(self._joy_switch_row)
+
+        self._joy_rows = {}
+        for key, title, subtitle, numbers in self.JOYDESK_ROWS:
+            if numbers:
+                row = Adw.SpinRow.new_with_range(*numbers)
+                row.set_title(title)
+                row.set_subtitle(subtitle)
+            else:
+                row = Adw.SwitchRow(title=title, subtitle=subtitle)
+            self._joy_rows[key] = row
+            group.add(row)
+
+        self._joy_prefs_row = Adw.ActionRow(
+            title="All Joydesk settings",
+            subtitle="Buttons, the on-screen keyboard and more")
+        prefs = Gtk.Button(label="Open…", valign=Gtk.Align.CENTER)
+        prefs.connect("clicked", self._on_ext_prefs, JOYDESK_UUID)
+        self._joy_prefs_row.add_suffix(prefs)
+        group.add(self._joy_prefs_row)
+
+        self._refresh_joydesk()
+        return group
+
+    def _joydesk_info(self):
+        """The shell's GetExtensionInfo for Joydesk; {} when not installed
+        or when the shell does not answer."""
+        if self._shell_ext is None:
+            return {}
+        try:
+            (info,) = self._shell_ext.call_sync(
+                "GetExtensionInfo", GLib.Variant("(s)", (JOYDESK_UUID,)),
+                Gio.DBusCallFlags.NONE, 2000, None).unpack()
+        except GLib.Error:
+            return {}
+        return info
+
+    def _shell_major(self):
+        try:
+            return int(self._shell_ext.get_cached_property(
+                "ShellVersion").unpack().split(".")[0])
+        except (AttributeError, ValueError):
+            return 0
+
+    def _on_shell_ext_signal(self, _proxy, _sender, signal, params):
+        if (signal == "ExtensionStateChanged"
+                and params.unpack()[0] == JOYDESK_UUID):
+            self._refresh_joydesk()
+
+    def _refresh_joydesk(self):
+        info = self._joydesk_info()
+        installed = bool(info)
+        # Its metadata supports GNOME 51 only (install_joydesk), so where it
+        # is missing on an older shell there is nothing to offer.
+        self._joy_group.set_visible(installed or self._shell_major() >= 51)
+        state = int(info.get("state", 0))
+        enabled = bool(info.get("enabled", state == 1))
+        self._joy_install_row.set_visible(not installed)
+        for row in ([self._joy_switch_row, self._joy_prefs_row]
+                    + list(self._joy_rows.values())):
+            row.set_visible(installed)
+        if not installed:
+            return
+        self._joy_syncing = True
+        self._joy_switch_row.set_active(enabled)
+        self._joy_syncing = False
+        if state == 1:
+            subtitle = ("Use a game controller as mouse, keys and on-screen "
+                        "keyboard on the desktop")
+        elif enabled:
+            subtitle = ("On, but not running. Log out and back in, or see "
+                        "the Extensions page")
+        else:
+            subtitle = "Off. Turn it on to use the settings below"
+        self._joy_switch_row.set_subtitle(subtitle)
+        for row in self._joy_rows.values():
+            row.set_sensitive(enabled)
+        if self._joy_settings is None:
+            self._bind_joydesk_settings(info.get("path", ""))
+
+    def _bind_joydesk_settings(self, path):
+        """Joydesk keeps its compiled schema in its own folder, as every
+        extension does; read from there, the way its prefs window does."""
+        try:
+            source = Gio.SettingsSchemaSource.new_from_directory(
+                os.path.join(path, "schemas"),
+                Gio.SettingsSchemaSource.get_default(), False)
+        except GLib.Error:
+            source = None
+        schema = (source.lookup("org.gnome.shell.extensions.joydesk", False)
+                  if source else None)
+        if schema is None:
+            for row in self._joy_rows.values():
+                row.set_visible(False)
+            return
+        self._joy_settings = Gio.Settings.new_full(schema, None, None)
+        for key, row in self._joy_rows.items():
+            if not schema.has_key(key):
+                row.set_visible(False)
+                continue
+            self._joy_settings.bind(
+                key, row,
+                "value" if isinstance(row, Adw.SpinRow) else "active",
+                Gio.SettingsBindFlags.DEFAULT)
+
+    def _on_joy_switch(self, row, _pspec):
+        if self._joy_syncing:
+            return
+        wanted = row.get_active()
+        self._run_ext_toggle(
+            "enable" if wanted else "disable", JOYDESK_UUID,
+            "Turning Joydesk on…" if wanted else "Turning Joydesk off…",
+            "Joydesk is on" if wanted else "Joydesk is off",
+            after=self._refresh_joydesk)
 
     def _build_your_look_group(self):
         """Save, Load and Undo, the whole look in one file.
