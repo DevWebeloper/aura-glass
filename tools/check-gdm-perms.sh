@@ -59,5 +59,40 @@ order="$(
 # --once sends its output to /dev/null, so it is not in the list.
 [ "$order" = "look unit " ] || bad "login screen look is not synced before the unit restarts: $order"
 
+# KI-30: a replaced login theme is rebuilt with root and its checksum recorded
+# again; a shell outside 48-51, no sassc or a failed build leaves it to the warning.
+rebuild_case() { # major has-sassc build-ok -> "rc root-calls memo-matches"
+    local t_major="$1" t_sassc="$2" t_build="$3"
+    (
+        REPO_ROOT="$REPO" CONF_DIR="$work/rb/conf" SRC_CACHE="$work/rb/src" DRY_RUN=0 XDG_CACHE_HOME="$work/rb/cache"
+        rm -rf "$work/rb"; mkdir -p "$CONF_DIR"
+        echo dynamic > "$CONF_DIR/gdm-installed"
+        export AURA_GDM_TARGET="$work/rb/wall.png"; echo png > "$AURA_GDM_TARGET"
+        # shellcheck source=/dev/null
+        source "$REPO/lib/steps-gdm.sh"
+        GDM_GRESOURCE_CANDIDATES=("$work/rb/gr")
+        echo stock > "$work/rb/gr"
+        info() { :; }; ok() { :; }; warn() { :; }
+        remembering() { true; }
+        gnome_major() { echo "$t_major"; }
+        have() { [ "$1" != sassc ] || [ "$t_sassc" = 1 ]; }
+        clone_pinned() { mkdir -p "$3"; }
+        patch_gdm_theme_src() { :; }
+        calls=0
+        gdm_run_privileged() {
+            calls=$((calls + 1))
+            [ "$1" = compile_gdm_theme_root ] && [ "$t_build" = 1 ] || return 1
+            echo "url(file:///usr/share/backgrounds/aura-gdm.png)" > "$work/rb/gr"
+        }
+        rc=0; rebuild_gdm_theme >/dev/null 2>&1 || rc=$?
+        m=0; sha256sum -c --status "$CONF_DIR/gdm-gresource" 2>/dev/null && m=1
+        echo "$rc $calls $m"
+    )
+}
+r="$(rebuild_case 51 1 1)"; [ "$r" = "0 1 1" ] || bad "replaced login theme not rebuilt on GNOME 51: $r"
+r="$(rebuild_case 52 1 1)"; [ "${r#* }" = "0 0" ] || bad "login theme rebuilt on an untested GNOME 52: $r"
+r="$(rebuild_case 51 0 1)"; [ "${r#* }" = "0 0" ] || bad "login theme rebuilt without sassc: $r"
+r="$(rebuild_case 51 1 0)"; [ "${r%% *}" != 0 ] || bad "failed login theme build reported as rebuilt: $r"
+
 [ "$fail" = 0 ] && echo "check-gdm-perms: ok"
 exit "$fail"

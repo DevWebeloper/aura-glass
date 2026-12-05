@@ -334,7 +334,7 @@ by `save_glass_mode_memos`.
 | `gdm-installed`, `gdm-monitors-synced` | login-screen state | `lib/steps-gdm.sh` |
 | `gdm-look` | Icon theme, cursor theme, cursor size and font (empty for a system font) the login screen was given, one per line. A difference in the first three makes `aura-glass-gdm-sync` sync them (or notify if that fails) | `sync_gdm_look`; read by `aura-glass-gdm-sync` |
 | `gdm-dconf-profile` | Empty. `/etc/dconf/profile/gdm` was created by this project, so uninstall removes it | `ensure_gdm_dconf_profile`; read by `unsync_gdm_look` |
-| `gdm-gresource` | `sha256sum` line for the gresource `install_gdm` wrote. A mismatch makes `aura-glass-gdm-sync` warn that a package update reverted the login theme (KI-30) | `record_gdm_gresource`; read by `aura-glass-gdm-sync` |
+| `gdm-gresource` | `sha256sum` line for the gresource `install_gdm` wrote. A mismatch makes `aura-glass-gdm-sync` rebuild the login theme (`rebuild_gdm_theme`), and warn only when it cannot (KI-30) | `record_gdm_gresource`; read by `aura-glass-gdm-sync` |
 | `accent-from-wallpaper` | opt-in marker for the (currently uncatalogued) auto-accent extension | `bin/aura-glass-ext` writes it; `lib/steps-extensions.sh` reads it |
 | `preview-active`, `preview-backup/` | live preview marker and journal (sheets, BMS dump, memos, session id) | `aura-glass-preview` |
 | `whats-new-seen` | `WHATS_NEW_ID` (`0.4.5`) of the last What's new list the settings app opened by itself. UI state, not a memo: no `remembering()`, nothing in `install.sh` reads it. Removed by uninstall | `WhatsNewWindow` close in `gui/aura_glass_settings.py`; read by `Application.do_activate` |

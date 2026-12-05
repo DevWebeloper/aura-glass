@@ -14,8 +14,9 @@ CONF_DIR="${AURA_GLASS_CONF:-$HOME/.config/aura-glass}"
 # The login theme lives in a gresource the gnome-shell package owns, so a package
 # update puts the stock one back and the login screen loses the theme and this
 # wallpaper without a word. install_gdm left the file's checksum in the
-# gdm-gresource memo (sha256sum format, path included). A mismatch only warns:
-# repairing it needs root and a rebuild for the new shell, which is install_gdm.
+# gdm-gresource memo (sha256sum format, path included). A mismatch rebuilds the
+# theme for the shell now installed (rebuild_gdm_theme in lib/steps-gdm.sh says
+# when it stands down) and warns only when that did not happen.
 check_gresource() {
     local memo="$CONF_DIR/gdm-gresource"
     [ -r "$memo" ] || return 0
@@ -25,6 +26,13 @@ check_gresource() {
     line="$(head -n1 "$memo")"
     gr="${line#*  }"
     repo="$(cat "$CONF_DIR/repo-path" 2>/dev/null || true)"
+    if [ -n "$repo" ] && [ -f "$repo/lib/steps-gdm.sh" ]; then
+        echo "aura-glass-gdm-sync: $gr is no longer the Aura Glass login theme (a package update replaced it); rebuilding it" >&2
+        if env HOME="$HOME" CONF_DIR="$CONF_DIR" REPO_ROOT="$repo" bash -c 'set -euo pipefail; REPO_ROOT="$1"; conf="${CONF_DIR:-}"; . "$REPO_ROOT/lib/common.sh"; . "$REPO_ROOT/lib/steps.sh"; . "$REPO_ROOT/lib/steps-fonts.sh"; . "$REPO_ROOT/lib/steps-gdm.sh"; [ -n "$conf" ] && CONF_DIR="$conf"; rebuild_gdm_theme' _ "$repo"; then
+            echo "aura-glass-gdm-sync: login screen theme rebuilt" >&2
+            return 0
+        fi
+    fi
     cmd="./install.sh --gdm"
     [ -n "$repo" ] && cmd="$repo/install.sh --gdm"
     echo "aura-glass-gdm-sync: $gr is no longer the Aura Glass login theme (a package update replaced it); run $cmd" >&2
@@ -395,5 +403,20 @@ trap 'kill $(jobs -p) 2>/dev/null || true' EXIT INT TERM
         sync_wallpaper || true
     done
 ) &
+
+# A package update replaces the login theme while the session runs, and the
+# check at login comes too late: the next login screen would already be stock.
+# So watch the file and rebuild once the update has been quiet for 5 s. The
+# rebuild's own write wakes this too, and finds the memo matching.
+GRESOURCE_FILE="$(head -n1 "$CONF_DIR/gdm-gresource" 2>/dev/null || true)"
+GRESOURCE_FILE="${GRESOURCE_FILE#*  }"
+if [ -n "$GRESOURCE_FILE" ] && [ -e "$GRESOURCE_FILE" ]; then
+    (
+        gio monitor "$GRESOURCE_FILE" 2>/dev/null | while read -r _; do
+            while read -t 5 -r _; do :; done
+            check_gresource || true
+        done
+    ) &
+fi
 
 wait || true
