@@ -334,7 +334,7 @@ by `save_glass_mode_memos`.
 | `gdm-gresource` | `sha256sum` line for the gresource `install_gdm` wrote. A mismatch makes `aura-glass-gdm-sync` warn that a package update reverted the login theme (KI-30) | `record_gdm_gresource`; read by `aura-glass-gdm-sync` |
 | `accent-from-wallpaper` | opt-in marker for the (currently uncatalogued) auto-accent extension | `bin/aura-glass-ext` writes it; `lib/steps-extensions.sh` reads it |
 | `preview-active`, `preview-backup/` | live preview marker and journal (sheets, BMS dump, memos, session id) | `aura-glass-preview` |
-| `whats-new-seen` | `WHATS_NEW_ID` (`0.5.0`) of the last What's new list the settings app opened by itself. UI state, not a memo: no `remembering()`, nothing in `install.sh` reads it. Removed by uninstall | `WhatsNewWindow` close in `gui/aura_glass_settings.py`; read by `Application.do_activate` |
+| `whats-new-seen` | `WHATS_NEW_ID` (`0.4.5`) of the last What's new list the settings app opened by itself. UI state, not a memo: no `remembering()`, nothing in `install.sh` reads it. Removed by uninstall | `WhatsNewWindow` close in `gui/aura_glass_settings.py`; read by `Application.do_activate` |
 | `uninstalled` | written by `uninstall.sh`, removed by the next install | |
 | `last-install/` | `events` (JSON lines), `log` (the terminal's output), `window` (the progress window's pid), `window-layout` (its `WINDOW_LAYOUT`) for the last full install that had a progress window. Replaced each such run; a dry run uses a temp dir instead. Removed by uninstall | `progress_begin` (`lib/progress.sh`); read by the progress window |
 | `shell-*.css`, `gtk4-*.css`, `gtk3-*.css` | installed, rewritten copies spliced by `aura-glass-apply` | `install_css` |

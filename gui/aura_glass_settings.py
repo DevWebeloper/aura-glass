@@ -118,7 +118,7 @@ CONF_DIR = os.path.join(GLib.get_user_config_dir(), "aura-glass")
 # derived from the installed version: that is never persisted, and a checkout
 # on main reads v0.4.4+N, which changes with every commit. Bump it when the list
 # changes and the window opens once more.
-WHATS_NEW_ID = "0.5.0"
+WHATS_NEW_ID = "0.4.5"
 WHATS_NEW_SEEN = os.path.join(CONF_DIR, "whats-new-seen")
 CHRISTMAS_WALLPAPER = os.path.expanduser(
     "~/.local/share/backgrounds/aura-glass/hex-and-sticky-christmas.jpg")
