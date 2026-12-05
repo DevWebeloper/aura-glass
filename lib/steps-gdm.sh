@@ -359,6 +359,114 @@ record_gdm_gresource() {
     warn "could not find the installed GDM theme; a gnome-shell update that reverts it will go unnoticed"
 }
 
+# WhiteSur's GDM sources, freshly checked out by clone_pinned (which resets the
+# checkout, so the appends below land once), patched for this project. Shared by
+# install_gdm and rebuild_gdm_theme so both build the same login theme.
+patch_gdm_theme_src() {
+    local src="$1" css_file scss_file
+    # Patch theme css so GDM directly loads file:///usr/share/backgrounds/aura-gdm.png
+    sed -i 's|resource:///org/gnome/shell/theme/background.png|file:///usr/share/backgrounds/aura-gdm.png|g' \
+        "$src"/other/gdm/theme/gnome-shell-*.css 2>/dev/null || true
+    sed -i 's|assets/background.png|file:///usr/share/backgrounds/aura-gdm.png|g' \
+        "$src"/src/main/gnome-shell/gnome-shell-*.css 2>/dev/null || true
+
+    # Patch login auth prompt & dialog styles so GDM correctly aligns password entry and submit arrow
+    if [ -f "$REPO_ROOT/css/shell-50-dialogs.css" ]; then
+        for css_file in "$src"/other/gdm/theme/gnome-shell-*.css; do
+            if [ -f "$css_file" ] && ! grep -q "login-dialog-button.next-button" "$css_file"; then
+                cat "$REPO_ROOT/css/shell-50-dialogs.css" >> "$css_file"
+            fi
+        done
+        for scss_file in "$src"/src/main/gnome-shell/_shell-base.scss; do
+            if [ -f "$scss_file" ] && ! grep -q "login-dialog-button.next-button" "$scss_file"; then
+                cat "$REPO_ROOT/css/shell-50-dialogs.css" >> "$scss_file"
+            fi
+        done
+    fi
+
+    # Login-only rules, kept out of the desktop theme (css/gdm-auth-menu.css says why)
+    for css_file in "$src"/other/gdm/theme/gnome-shell-*.css "$src"/src/main/gnome-shell/_shell-base.scss; do
+        if [ -f "$css_file" ]; then
+            cat "$REPO_ROOT/css/gdm-auth-menu.css" >> "$css_file"
+        fi
+    done
+
+    # Neutralize WhiteSur internal network & system package checks that can freeze/hang
+    sed -i 's/prepare_deps/true/g' "$src"/libs/*.sh 2>/dev/null || true
+    sed -i 's/get_utc_epoch_time/true/g' "$src"/libs/*.sh 2>/dev/null || true
+}
+
+# The root half: WhiteSur compiles the patched sources into the distribution's
+# gresource. -nb -nd: the picture is blurred and darkened already. Without both,
+# WhiteSur edits it with ImageMagick and, where that is missing, installs it by
+# itself, on Arch through a full -Syyu.
+compile_gdm_theme_root() {
+    sudo bash "$1/tweaks.sh" -g -b "$2" -nb -nd --silent-mode
+}
+
+# KI-30: a gnome-shell update puts the stock gresource back, and the login screen
+# loses the theme and its wallpaper (seen again 2026-12-03, 51.1 -> 51.2).
+# aura-glass-gdm-sync calls this when the gdm-gresource memo stops matching, at
+# login and right after the file is replaced. It is install_gdm's own build, from
+# the pinned sources against the shell installed now, never a saved copy of the
+# old file: WhiteSur picks its CSS by shell version, and every GNOME from 48 up
+# gets the same. Root comes the way the look sync gets it (sudo -n, else one
+# polkit prompt). It stands down, and the sync service only warns, where
+# install.sh --gdm would want a person: no sassc (WhiteSur would install it with a
+# full system upgrade), a shell outside the tested 48-51, or no picture yet.
+rebuild_gdm_theme() {
+    local src="$SRC_CACHE/WhiteSur-gtk-theme" target="${AURA_GDM_TARGET:-/usr/share/backgrounds/aura-gdm.png}" major log
+    # A preview (aura-glass-preview exports PREVIEW_MODE to what it runs) records
+    # nothing, so a rebuild there would ask for root and repeat at the next check.
+    remembering || return 1
+    [ -r "$CONF_DIR/gdm-installed" ] && [ -s "$target" ] || return 1
+    have sassc && have glib-compile-resources || return 1
+    major="$(gnome_major)" || return 1
+    [ "$major" -ge 48 ] 2>/dev/null && [ "$major" -le 51 ] || return 1
+
+    # An install run restarts the sync service and then calls --once, so two
+    # callers can arrive together; the second waits here and finds the first's
+    # rebuild already recorded instead of asking for root a second time.
+    local lock="${XDG_CACHE_HOME:-$HOME/.cache}/aura-glass/gdm-rebuild.lock" fd
+    mkdir -p "${lock%/*}"
+    exec {fd}>"$lock"
+    flock "$fd"
+    if [ -r "$CONF_DIR/gdm-gresource" ] && sha256sum -c --status "$CONF_DIR/gdm-gresource" 2>/dev/null; then
+        return 0
+    fi
+    # The memo as it stands, and the file it names. A build that leaves no Aura
+    # Glass theme behind gets this memo back (record_gdm_gresource deletes it, and
+    # with no memo the sync would go quiet for good), and the checksum of what it
+    # left goes in gdm-rebuild-tried: the build itself rewrote the file, so the
+    # sync's watcher would call this again at once, and so would every login.
+    # While that file is unchanged this stands down and the sync only warns.
+    local prev="" gr="" tried="${lock%/*}/gdm-rebuild-tried"
+    if [ -r "$CONF_DIR/gdm-gresource" ]; then
+        prev="$(cat "$CONF_DIR/gdm-gresource")"
+        gr="${prev%%$'\n'*}"; gr="${gr#*  }"
+    fi
+    if [ -n "$gr" ] && [ -r "$gr" ] && [ -r "$tried" ] && [ "$(sha256sum <"$gr")" = "$(cat "$tried")" ]; then
+        return 1
+    fi
+
+    clone_pinned "$WHITESUR_REPO" "$WHITESUR_REF" "$src" || return 1
+    patch_gdm_theme_src "$src"
+    log="$(mktemp)"
+    if ! gdm_run_privileged compile_gdm_theme_root "$src" "$target" >"$log" 2>&1; then
+        warn "login screen theme rebuild failed (log: $log)"
+        return 1
+    fi
+    rm -f "$log"
+    record_gdm_gresource
+    if [ -r "$CONF_DIR/gdm-gresource" ] && sha256sum -c --status "$CONF_DIR/gdm-gresource"; then
+        rm -f "$tried"
+        return 0
+    fi
+    [ -z "$prev" ] || printf '%s\n' "$prev" >"$CONF_DIR/gdm-gresource"
+    [ -z "$gr" ] || [ ! -r "$gr" ] || sha256sum <"$gr" >"$tried"
+    return 1
+}
+
 # The name, plus what its links and lookups reach in the same directory:
 # Reversal-red-dark is mostly relative links into ../Reversal-red, and index.theme
 # names the packs a lookup falls through to.
@@ -713,36 +821,7 @@ install_gdm() {
     if [ "${DRY_RUN:-0}" = 1 ]; then
         info "dry-run: compile GDM theme with background linking to $target_wall"
     else
-        # Patch theme css so GDM directly loads file:///usr/share/backgrounds/aura-gdm.png
-        sed -i 's|resource:///org/gnome/shell/theme/background.png|file:///usr/share/backgrounds/aura-gdm.png|g' \
-            "$src"/other/gdm/theme/gnome-shell-*.css 2>/dev/null || true
-        sed -i 's|assets/background.png|file:///usr/share/backgrounds/aura-gdm.png|g' \
-            "$src"/src/main/gnome-shell/gnome-shell-*.css 2>/dev/null || true
-
-        # Patch login auth prompt & dialog styles so GDM correctly aligns password entry and submit arrow
-        if [ -f "$REPO_ROOT/css/shell-50-dialogs.css" ]; then
-            for css_file in "$src"/other/gdm/theme/gnome-shell-*.css; do
-                if [ -f "$css_file" ] && ! grep -q "login-dialog-button.next-button" "$css_file"; then
-                    cat "$REPO_ROOT/css/shell-50-dialogs.css" >> "$css_file"
-                fi
-            done
-            for scss_file in "$src"/src/main/gnome-shell/_shell-base.scss; do
-                if [ -f "$scss_file" ] && ! grep -q "login-dialog-button.next-button" "$scss_file"; then
-                    cat "$REPO_ROOT/css/shell-50-dialogs.css" >> "$scss_file"
-                fi
-            done
-        fi
-
-        # Login-only rules, kept out of the desktop theme (css/gdm-auth-menu.css says why)
-        for css_file in "$src"/other/gdm/theme/gnome-shell-*.css "$src"/src/main/gnome-shell/_shell-base.scss; do
-            if [ -f "$css_file" ]; then
-                cat "$REPO_ROOT/css/gdm-auth-menu.css" >> "$css_file"
-            fi
-        done
-
-        # Neutralize WhiteSur internal network & system package checks that can freeze/hang
-        sed -i 's/prepare_deps/true/g' "$src"/libs/*.sh 2>/dev/null || true
-        sed -i 's/get_utc_epoch_time/true/g' "$src"/libs/*.sh 2>/dev/null || true
+        patch_gdm_theme_src "$src"
 
         info "Compiling and applying GDM theme..."
         progress_wait "sudo password for the login screen"
@@ -750,10 +829,7 @@ install_gdm() {
         progress_resume
 
         local gdm_log="/tmp/aura-gdm-install.log"
-        # -nb -nd: the picture is blurred and darkened already. Without both,
-        # WhiteSur edits it with ImageMagick and, where that is missing, installs
-        # it by itself, on Arch through a full -Syyu.
-        if sudo bash "$src/tweaks.sh" -g -b "$target_wall" -nb -nd --silent-mode >"$gdm_log" 2>&1; then
+        if compile_gdm_theme_root "$src" "$target_wall" >"$gdm_log" 2>&1; then
             mkdir -p "$CONF_DIR"
             printf '%s\n' "dynamic" > "$CONF_DIR/gdm-installed"
             record_gdm_gresource

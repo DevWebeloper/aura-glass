@@ -225,6 +225,7 @@ the GPU. **Agents never run these.** Humans only: `preview.sh`,
 ~/.config/environment.d/aura-glass.conf       only with --smooth-animations
 ~/.cache/aura-glass/src/                      pinned upstream checkouts ($SRC_CACHE)
 ~/.cache/aura-glass/operation.lock            the writer lock
+~/.cache/aura-glass/gdm-rebuild.lock          one login theme rebuild at a time (+ gdm-rebuild-tried)
 /usr/share/gdm/…, /etc/…                      only with --gdm / --gdm-monitors (root)
 ```
 

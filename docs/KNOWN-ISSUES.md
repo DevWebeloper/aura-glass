@@ -792,21 +792,45 @@ previous patch it reports KI-27's `MESSAGE_CORNER_EFFECT_NAME`.
 `gnome-shell-theme.gresource` (`tweaks.sh -g`, with `#lockDialogGroup` pointing
 at `/usr/share/backgrounds/aura-gdm.png`). That file belongs to the gnome-shell
 package (or Yaru/Pop/Zorin's theme package), so any install or update of it puts
-the stock file back. The login screen loses the theme and the wallpaper, and the
-sync service keeps writing `aura-gdm.png` for a theme that no longer reads it.
-Seen 2026-10-21 after a gnome-shell reinstall on CachyOS.
+the stock file back. The login screen loses the theme and the wallpaper (stock
+`#lockDialogGroup` is a flat `#222226`), and the sync service keeps writing
+`aura-gdm.png` for a theme that no longer reads it. Seen 2026-10-21 after a
+gnome-shell reinstall on CachyOS, and again 2026-12-03 after 51.1 -> 51.2: the
+login screen had no wallpaper in either glass mode (the GDM path reads no mode).
 
-**Fix.** `record_gdm_gresource` (`lib/steps-gdm.sh`) finds the installed file by
-the wallpaper URL in its CSS among WhiteSur's candidate paths and writes its
-checksum to the `gdm-gresource` memo, in `sha256sum` format. `aura-glass-gdm-sync`
-checks it at login (and on `--once`, which every install run calls) and, on a
-mismatch, prints a warning and sends a notification asking for
-`install.sh --gdm`. It only warns: repairing needs root and a rebuild against
-the new shell. Uninstall removes the memo. An install from before this fix has
-no memo until its next `--gdm` run. Verified with a fixture (`AURA_GLASS_CONF`,
-stub `notify-send`): quiet when the file matches or there is no memo, warns
-once replaced. No pacman hook: restoring a saved gresource after a major shell
-update would put CSS built for the old shell on the new one.
+**First fix (warn only).** `record_gdm_gresource` (`lib/steps-gdm.sh`) finds the
+installed file by the wallpaper URL in its CSS among WhiteSur's candidate paths
+and writes its checksum to the `gdm-gresource` memo, in `sha256sum` format.
+`aura-glass-gdm-sync` checked it at login (and on `--once`, which every install
+run calls) and, on a mismatch, warned and sent a notification asking for
+`install.sh --gdm`. Uninstall removes the memo. That was not enough: the
+notification was missed and the login screen stayed bare for two days.
+
+**Fix (rebuild).** On a mismatch `aura-glass-gdm-sync` now runs
+`rebuild_gdm_theme`, the same build `install_gdm` runs (`patch_gdm_theme_src`,
+then `compile_gdm_theme_root` as root through `gdm_run_privileged`: `sudo -n`,
+else one polkit prompt), and records the new checksum. It also watches the
+gresource with `gio monitor`, so a package update during the session is rebuilt
+before the next login screen, not after it. The old reason against an automatic
+repair ("restoring a saved gresource after a major shell update would put CSS
+built for the old shell on the new one") does not apply: nothing is restored,
+the build runs against the shell installed now, and WhiteSur's pinned sources
+pick the same CSS for every GNOME from 48 up. It stands down and leaves the
+warning where `install.sh --gdm` should have a person: no `sassc` (WhiteSur would
+install it with a full system upgrade), a shell outside the tested 48-51, no
+picture, no repo, a preview run, a declined prompt or a failed build. A build that
+runs but leaves no Aura Glass theme keeps the old memo, so the warning stays, and
+`gdm-rebuild-tried` holds that file's checksum so neither the watcher nor the next
+login retries it until the file changes. Two callers (an install run restarts the
+service and runs `--once`) are serialized by `gdm-rebuild.lock`; the rebuild holds
+no operation lock, like the look sync beside it, because it writes only system
+files, its memo and its cache files. No pacman hook: it would be
+Arch only and need a root-owned copy of the sources. `tools/check-gdm-perms.sh`
+covers the rebuild and each stand-down with stubs. Limits: an update while no
+session runs, or a reboot within seconds of one, gives one stock login screen
+before the next login heals it; a declined polkit prompt leaves the warning until
+the next login; only the `sudo -n` root path has run for real (the polkit path
+has not). Not yet seen through a real package update.
 
 ---
 
