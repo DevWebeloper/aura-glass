@@ -122,6 +122,9 @@ WHATS_NEW_ID = "0.4.5"
 WHATS_NEW_SEEN = os.path.join(CONF_DIR, "whats-new-seen")
 CHRISTMAS_WALLPAPER = os.path.expanduser(
     "~/.local/share/backgrounds/aura-glass/hex-and-sticky-christmas.jpg")
+# The extension the What's new window can switch, by the UUID the catalogue
+# (bin/aura-glass-ext list) knows it by.
+JOYDESK_UUID = "joydesk@devwebeloper.github.io"
 
 # Accents in the order install.sh lists them, with the default first so the row
 # reads as "purple, and eight others" rather than as an alphabetical list.
@@ -5056,7 +5059,8 @@ class WhatsNewWindow(Adw.Window):
 
     Its two switches start from the main window's rows, and Apply copies them
     back onto those rows and presses the main Apply, so the choice travels the
-    one path every other setting does. Leave as is, Escape and the close button
+    one path every other setting does. A third, Joydesk, is an extension and so
+    goes the Extensions page's way (aura-glass-ext enable/disable) first. Leave as is, Escape and the close button
     all mean the same thing: nothing is changed.
 
     A window rather than an Adw.Dialog, for the reason open_over gives. Not an
@@ -5095,6 +5099,20 @@ class WhatsNewWindow(Adw.Window):
         # one would not.
         self._game.set_sensitive(game_row.get_sensitive())
         group.add(self._game)
+
+        # Only when the pack put it on this machine (GNOME 51 and a pack that
+        # includes it); there is nothing to switch otherwise. It starts from
+        # the extension's own state, which is what the Extensions page shows.
+        self._joydesk = None
+        for entry in window._ext_catalogue():
+            if entry["uuid"] == JOYDESK_UUID and entry["installed"]:
+                self._joydesk = Adw.SwitchRow(
+                    title="Joydesk",
+                    subtitle="Use a game controller on the desktop and "
+                             "lock screen",
+                    active=entry["enabled"])
+                self._joydesk_was = entry["enabled"]
+                group.add(self._joydesk)
 
         if os.path.exists(CHRISTMAS_WALLPAPER):
             wallpaper = Adw.ActionRow(
@@ -5162,9 +5180,27 @@ class WhatsNewWindow(Adw.Window):
         win._game_mode_button_row.set_active(game)
         changed = (compact != (win._applied.quick_settings_size == "compact")
                    or game != win._applied.game_mode_button)
+        joydesk = (self._joydesk is not None
+                   and self._joydesk.get_active() != self._joydesk_was)
+        wanted = self._joydesk.get_active() if joydesk else None
         self.close()
-        if changed and win._apply.get_sensitive():
-            win._on_apply(win._apply)
+
+        def apply_rest():
+            if changed and win._apply.get_sensitive():
+                win._on_apply(win._apply)
+
+        if joydesk:
+            # The Extensions page switch's own path. It marks the window as
+            # running, which the main Apply refuses to start over, so the Apply
+            # is handed on as `after` and starts when the switch has finished.
+            win._run_ext_toggle(
+                "enable" if wanted else "disable", JOYDESK_UUID,
+                "Enabling the extension…" if wanted
+                else "Disabling the extension…",
+                "Extension enabled" if wanted else "Extension disabled",
+                after=apply_rest)
+        else:
+            apply_rest()
 
 
 class Window(Adw.ApplicationWindow):
@@ -7798,7 +7834,8 @@ class Window(Adw.ApplicationWindow):
             "Enabling the extension…" if enabling else "Disabling the extension…",
             "Extension enabled" if enabling else "Extension disabled")
 
-    def _run_ext_toggle(self, action, uuid, started_message, done_message):
+    def _run_ext_toggle(self, action, uuid, started_message, done_message,
+                        after=None):
         """enable/disable through the bottom bar, not a modal.
 
         _run_ext below stays modal for install, remove and fitting a pack —
@@ -7809,10 +7846,14 @@ class Window(Adw.ApplicationWindow):
         if self._running:
             self._toasts.add_toast(Adw.Toast(
                 title="Already applying something — try again in a moment"))
+            if after is not None:
+                after()
             return
         if self._repo is None:
             self._toasts.add_toast(Adw.Toast(
                 title="The Aura Glass folder is missing"))
+            if after is not None:
+                after()
             return
         argv = ["bash", os.path.join(self._repo, "bin", "aura-glass-ext"),
                 action, uuid]
@@ -7825,12 +7866,16 @@ class Window(Adw.ApplicationWindow):
             self._rebuild_extensions()
             if ok:
                 self._run_finished(True, done_message)
-                return
-            failed = "Could not %s the extension" % action
-            if message:
-                failed = "%s — %s" % (failed, message)
-            self._run_finished(False, failed)
-            self._toasts.add_toast(Adw.Toast(title=failed))
+            else:
+                failed = "Could not %s the extension" % action
+                if message:
+                    failed = "%s — %s" % (failed, message)
+                self._run_finished(False, failed)
+                self._toasts.add_toast(Adw.Toast(title=failed))
+            # Whichever way it went: the choices made alongside this one are
+            # still the user's, and must not be lost to a switch that failed.
+            if after is not None:
+                after()
 
         stream_command(argv, self._run_line, done)
 

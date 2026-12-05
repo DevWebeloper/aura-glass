@@ -196,6 +196,13 @@ PACK_NAMES = {
     "moga": "Aura Moga Neon",
 }
 
+# Joydesk (a game controller on the desktop) is installed with the full pack and
+# switched on only by a yes. The UUID is lib/steps.sh's JOYDESK_UUID, and
+# tools/check-wizard-flags.py compares them. Its metadata supports GNOME 51
+# only, so the question is asked on that shell and nowhere else.
+JOYDESK_UUID = "joydesk@devwebeloper.github.io"
+JOYDESK_GNOME = 51
+
 # The stops on the opacity bar, and the three levels that have been looked at on
 # a screen. The same range, marks, words and snap as the settings window's Opacity
 # bar (TRANSPARENCY_* in gui/aura_glass_settings.py), so what is picked here is
@@ -233,7 +240,7 @@ PAGE_FIELDS = {
     "glass": ("scope", "transparency"),
     "icons": ("want_icons", "icons", "system_icons"),
     "cursors": ("want_cursors", "cursors", "want_cursor_size", "cursor_size"),
-    "extensions": ("want_osd", "osd_style", "extensions"),
+    "extensions": ("want_osd", "osd_style", "extensions", "joydesk"),
     "gdm": ("gdm", "gdm_monitors"),
 }
 
@@ -496,6 +503,16 @@ def ext_catalogue(repo):
         return json.loads(res.stdout)
     except (OSError, subprocess.SubprocessError, ValueError):
         return []
+
+
+def gnome_major():
+    """The running GNOME Shell's major version, or 0 when it cannot be read."""
+    try:
+        res = subprocess.run(["gnome-shell", "--version"],
+                             capture_output=True, text=True, timeout=10)
+        return int(res.stdout.split()[-1].split(".")[0])
+    except (OSError, subprocess.SubprocessError, ValueError, IndexError):
+        return 0
 
 
 def cursor_size_for(height, scale):
@@ -847,6 +864,12 @@ class Answers:
         # None means "say nothing about extensions", which leaves install.sh on
         # the Core package. Only a readable catalogue turns this into a list.
         self.extensions = extensions
+        # Pre-filled from the memo, as install.sh's text wizard does, so Enter
+        # there and the switch here both keep what was chosen last time. Only
+        # sent when the question was on screen: joydesk_offered is the Window's
+        # statement that this is GNOME 51, and to_argv adds that the pack has it.
+        self.joydesk = read_memo("joydesk") == "1"
+        self.joydesk_offered = False
         self.gdm = True
         self.gdm_monitors = True
 
@@ -912,6 +935,8 @@ class Answers:
 
         if self.extensions is not None:
             args += ["--extensions", ",".join(self.extensions)]
+            if self.joydesk_offered and JOYDESK_UUID in self.extensions:
+                args.append("--joydesk" if self.joydesk else "--no-joydesk")
 
         # Only where there is a login manager to theme. install.sh works out
         # whether there is one and tells us; asking about GDM on a machine
@@ -945,6 +970,9 @@ class Window(Adw.ApplicationWindow):
         full_experience = [e["uuid"] for e in self.catalogue
                            if e["tier"] in ("recommended", "full")] or None
         self.answers = Answers(full_experience)
+        self.answers.joydesk_offered = (
+            gnome_major() == JOYDESK_GNOME
+            and any(e["uuid"] == JOYDESK_UUID for e in self.catalogue))
         self.display_cursor_size = recommended_cursor_size()
         self.answers.cursor_size = self.display_cursor_size
         self.defaults = self.answers.copy()
@@ -1074,6 +1102,7 @@ class Window(Adw.ApplicationWindow):
         self.answers = Answers.best(self.catalogue, self.gdm_present,
                                     self._multi_monitor(),
                                     self.display_cursor_size)
+        self.answers.joydesk_offered = self.defaults.joydesk_offered
         self.finish()
 
     # ---- page furniture -----------------------------------------------------
@@ -2040,12 +2069,27 @@ class Window(Adw.ApplicationWindow):
                    "application-x-addon-symbolic"),
         ], current, self.on_ext_preset_picked, columns=2)
 
+        # Same words as install.sh's text wizard. Shown only while the package
+        # has it and this is GNOME 51, which is also when to_argv sends it.
+        self.joydesk_card, _switch = self.switch_card(
+            "input-gaming-symbolic", "Joydesk",
+            "Use a game controller on the desktop and lock screen",
+            self.answers.joydesk,
+            lambda on: setattr(self.answers, "joydesk", on))
+        self.sync_joydesk_card()
+
         return self.shell(
             "extensions", "Extensions",
             "Small additions to the shell. Everything is changeable later in "
             "Settings.",
             self.stack(osd_section,
-                       self.section("Extension package", None, package)))
+                       self.section("Extension package", None, package,
+                                    self.joydesk_card)))
+
+    def sync_joydesk_card(self):
+        self.joydesk_card.set_visible(
+            self.answers.joydesk_offered
+            and JOYDESK_UUID in (self.answers.extensions or []))
 
     def on_ext_preset_picked(self, value):
         if value == "full":
@@ -2055,6 +2099,7 @@ class Window(Adw.ApplicationWindow):
             ]
         else:
             self.answers.extensions = []
+        self.sync_joydesk_card()
 
     def page_gdm(self):
         theme, _switch = self.switch_card(

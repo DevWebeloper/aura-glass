@@ -37,7 +37,7 @@ protocol.
 `welcome` (Complete Experience / Customize) → `accent` → `glass` (scope: every
 app window or GTK and GNOME apps; the settings app's Opacity bar, 70–100 % with
 its deep, balanced and subtle marks) → `icons` → `cursors` (+ size) →
-`extensions` → `gdm` (only with `--gdm-present`, both switches on by default) →
+`extensions` (a Joydesk switch on the Extension package section, shown on the Complete Experience card and GNOME 51 only, off by default, sent as `--joydesk` / `--no-joydesk` only when shown) → `gdm` (only with `--gdm-present`, both switches on by default) →
 `summary`. Choices are cards rather than radio rows.
 
 There is no blur page: every wizard install is frosted with popups blurred.
@@ -275,7 +275,7 @@ The last group of Appearance > Look has three rows over install.sh's look flags 
 
 ### What's new window
 
-`WhatsNewWindow` (`WHATS_NEW_ID`, a hand-kept id of the feature list: bump it when the list changes) is a 460 px toplevel opened through `open_over`. It has two switches, **Compact Quick Settings** and **Game mode button**, which start from the main window's rows (the game mode one with the same gating), a **Christmas wallpaper** row that opens `gnome-control-center background` (only when the wallpaper is installed; choosing one stays the user's call) and a line about save, load and undo a look and the adaptive profile. **Apply** copies the two switches onto the main rows, closes, and presses the main Apply when either differs from what is installed (insensitive while a run is going); **Leave as is**, Escape and close change nothing.
+`WhatsNewWindow` (`WHATS_NEW_ID`, a hand-kept id of the feature list: bump it when the list changes) is a 460 px toplevel opened through `open_over`. It has two switches, **Compact Quick Settings** and **Game mode button**, which start from the main window's rows (the game mode one with the same gating), a **Joydesk** switch (shown only when Joydesk is installed, starting from its enabled state), a **Christmas wallpaper** row that opens `gnome-control-center background` (only when the wallpaper is installed; choosing one stays the user's call) and a line about save, load and undo a look and the adaptive profile. **Apply** copies the two switches onto the main rows, closes, and presses the main Apply when either differs from what is installed (insensitive while a run is going). A changed Joydesk switch goes first, through the Extensions page's own `_run_ext_toggle` (`aura-glass-ext enable\|disable`), and the main Apply follows when it finishes; **Leave as is**, Escape and close change nothing.
 
 It opens by itself once per process, after the main window is presented, when `$CONF_DIR/whats-new-seen` does not hold `WHATS_NEW_ID` (so a fresh install sees it once too), and again from the **What's new** row on Updates. Only the automatic opening writes the file, on any way of closing.
 
