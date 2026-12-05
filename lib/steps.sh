@@ -134,7 +134,7 @@ CUSTOMOSD_REF="334ac17e9348"     # last upstream commit; patched for GNOME 50
 # GNOME 51 only, so nothing else fetches it.
 JOYDESK_UUID="joydesk@devwebeloper.github.io"
 JOYDESK_REPO="https://github.com/DevWebeloper/joydesk.git"
-JOYDESK_REF="5c2a778e2a15"     # the v0.1.0 tag (2026-12-05), first public release
+JOYDESK_REF="9be32df48287"     # the v0.2.0 tag (2026-12-05): pause moved to Select+Guide, so View+Menu stays free for the game mode popup
 
 COLLOID_REPO="https://github.com/vinceliuice/Colloid-icon-theme.git"
 COLLOID_REF="c9e702beb96f"
