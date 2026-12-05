@@ -128,9 +128,10 @@ For "which file draws this button / owns this setting", use
 
 ### `extensions/aura-glass-blur@aura-glass.local/`
 
-`extension.js` and `metadata.json`. This is "Aura Glass Helper": Blur This App,
-the D-Bus bridge, the adaptive profile menu, the window, notification and
-menu animation speeds, and the fullscreen transition. Shell versions 48–51.
+`extension.js`, `metadata.json` and `game-mode-pad.svg` (the game mode
+dialog's picture of a pad). This is "Aura Glass Helper": Blur This App,
+the D-Bus bridge, the adaptive profile menu, the game mode button, the window,
+notification and menu animation speeds, and the fullscreen transition. Shell versions 48–51.
 
 ### `systemd/`
 
