@@ -1,7 +1,12 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <svg xmlns="http://www.w3.org/2000/svg" width="260" height="160" viewBox="0 0 260 160">
   <!-- The game mode dialog's picture: a plain gamepad with the two middle buttons
-       (View and Menu on an Xbox pad) lit. Fixed colours: the theme is dark-only.
+       (View and Menu on an Xbox pad) lit. White strokes: the theme is dark-only.
+       #78aeed (lit buttons, dashed lines) and #1a2a40 (the glyphs on them) are
+       placeholders: the extension swaps them for the shell's accent and accent text
+       colours each time the dialog opens (gameModePadFile), so the buttons follow
+       Settings > Appearance. Change both sides together; this file as it stands is
+       the fallback when the swap fails.
        The extension shows it at 260x160 (the viewBox), so keep that ratio.
        The comment sits inside <svg>: the shell sniffs the first 256 bytes for
        "<svg" and calls the file plain XML (no picture) when it comes later. -->

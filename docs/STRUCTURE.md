@@ -129,7 +129,7 @@ For "which file draws this button / owns this setting", use
 ### `extensions/aura-glass-blur@aura-glass.local/`
 
 `extension.js`, `metadata.json` and `game-mode-pad.svg` (the game mode
-dialog's picture of a pad). This is "Aura Glass Helper": Blur This App,
+dialog's picture of a pad, recoloured to the shell's accent when shown). This is "Aura Glass Helper": Blur This App,
 the D-Bus bridge, the adaptive profile menu, the game mode button, the window,
 notification and menu animation speeds, and the fullscreen transition. Shell versions 48–51.
 
@@ -283,4 +283,5 @@ the subject of [CONSISTENCY.md](CONSISTENCY.md).
 | BMS dconf subtree | `load_dconf` + `apply_*`, `apply_adaptive_blur`, preview `revert` | Blur My Shell |
 | The 4 CSS targets | `aura-glass-apply` only | GNOME Shell (User Themes), GTK |
 | `$CONF_DIR/extension-overrides.css` | `aura-glass-apply` only | Aura Glass Helper (loads it as an extension sheet, reloads on rename) |
+| `$XDG_RUNTIME_DIR/aura-glass/game-mode-pad-*.svg` | Aura Glass Helper (`gameModePadFile`, each time the game mode question opens: the pad picture in the shell's accent) | the same dialog. tmpfs, gone at logout, so uninstall has nothing to remove |
 | `{window,notification,menu}-animation-speed` | `apply_animation_speed` (full and `--incremental` runs) | `install.sh` resolution, `Settings()`, Aura Glass Helper (live, through its config monitor) |

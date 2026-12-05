@@ -338,6 +338,42 @@ function gameModeRunning() {
         [GLib.get_user_runtime_dir(), ...GAME_MODE_STATE])).trim() === 'running';
 }
 
+function hexColor(color) {
+    return `#${[color.red, color.green, color.blue]
+        .map(c => c.toString(16).padStart(2, '0')).join('')}`;
+}
+
+// The pad picture in the shell's accent (Settings > Appearance, the colour the
+// toggles use), read each time the dialog opens, so a changed accent shows on the
+// next one. The SVG's two placeholder colours are swapped and the copy is written
+// under $XDG_RUNTIME_DIR/aura-glass: tmpfs, gone at logout, so uninstall has
+// nothing to remove. The colours and a checksum of the shipped file are in the
+// name because St caches a picture by its path: a rewritten file of the same name
+// could show the old colour, or the old drawing after an update.
+// Anything wrong gives the shipped blue picture.
+function gameModePadFile(dir) {
+    const shipped = dir.get_child(GAME_MODE_PAD).get_path();
+    try {
+        const svg = readText(shipped);
+        if (!svg.includes('#78aeed') || !svg.includes('#1a2a40'))
+            return shipped;
+        const [accent, text] = St.ThemeContext.get_for_stage(global.stage).get_accent_color();
+        const fill = hexColor(accent);
+        const glyph = hexColor(text);
+        const sum = GLib.compute_checksum_for_string(GLib.ChecksumType.MD5, svg, -1).slice(0, 8);
+        const path = GLib.build_filenamev([GLib.get_user_runtime_dir(), 'aura-glass',
+            `game-mode-pad-${sum}-${fill.slice(1)}-${glyph.slice(1)}.svg`]);
+        if (GLib.file_test(path, GLib.FileTest.EXISTS))
+            return path;
+        GLib.mkdir_with_parents(GLib.path_get_dirname(path), 0o700);
+        GLib.file_set_contents(path,
+            svg.replaceAll('#78aeed', fill).replaceAll('#1a2a40', glyph));
+        return path;
+    } catch (error) {
+        return shipped;
+    }
+}
+
 function gdmLogsInAutomatically() {
     return GDM_CONF_FILES.some(path => {
         try {
@@ -1437,7 +1473,7 @@ export default class AuraGlassBlurExtension extends Extension {
             x_align: Clutter.ActorAlign.CENTER,
             style: 'spacing: 10px; padding-top: 4px;',
         });
-        const file = this.dir.get_child(GAME_MODE_PAD).get_path();
+        const file = gameModePadFile(this.dir);
         box.add_child(new St.Widget({
             x_align: Clutter.ActorAlign.CENTER,
             style: `width: 260px; height: 160px; background-image: url("${file}"); background-size: contain;`,
