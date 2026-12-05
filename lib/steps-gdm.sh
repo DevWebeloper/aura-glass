@@ -111,10 +111,12 @@ def monitor_rects():
         gi.require_version('Gio', '2.0')
         from gi.repository import Gio
         bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+        # 30 s like the sync's twin: a busy shell answered after 2 s and the
+        # timeout fell back to one monitor (bin/aura-glass-gdm-sync says more).
         state = bus.call_sync(
             'org.gnome.Mutter.DisplayConfig', '/org/gnome/Mutter/DisplayConfig',
             'org.gnome.Mutter.DisplayConfig', 'GetCurrentState',
-            None, None, Gio.DBusCallFlags.NONE, 2000, None).unpack()
+            None, None, Gio.DBusCallFlags.NONE, 30000, None).unpack()
     except Exception:
         return []
     serial, monitors, logical, props = state

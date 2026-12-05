@@ -170,18 +170,32 @@ def render():
 
 
 def monitor_rects():
-    """Logical rects of this session's monitors: the layout sync_monitors copies to GDM."""
+    """Logical rects of this session's monitors: the layout sync_monitors copies to GDM.
+
+    None when the shell did not answer, so the caller keeps the current picture."""
+    # Without PyGObject there is no way to ask, so the single picture as before.
     try:
         import gi
         gi.require_version('Gio', '2.0')
         from gi.repository import Gio
+    except Exception:
+        return []
+    # The first sync runs at login while the shell is still loading extensions,
+    # and its main loop answered later than the old 2 s: the call timed out, the
+    # two-monitor picture was replaced by the one-monitor one, and the login
+    # veil (which shows this file and reloads it when it changes) switched to it
+    # mid-fade, stretched over both monitors. Seen 2026-12-05: the write landed
+    # 2.2 s after the layouts. The call returns as soon as the shell is free, so
+    # a long timeout costs nothing on an idle session. A failure is not "one
+    # monitor": guessing the layout is what broke it, so keep what is there.
+    try:
         bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
         state = bus.call_sync(
             'org.gnome.Mutter.DisplayConfig', '/org/gnome/Mutter/DisplayConfig',
             'org.gnome.Mutter.DisplayConfig', 'GetCurrentState',
-            None, None, Gio.DBusCallFlags.NONE, 2000, None).unpack()
+            None, None, Gio.DBusCallFlags.NONE, 30000, None).unpack()
     except Exception:
-        return []
+        return None
     serial, monitors, logical, props = state
     modes = {}
     for spec, mode_list, _ in monitors:
@@ -317,15 +331,22 @@ try:
     write_layouts(base)
 except Exception:
     pass
+rects = monitor_rects()
+if rects is None:
+    sys.exit(1)
 try:
-    lay_out(base, monitor_rects()).save(dst, format="PNG")
+    lay_out(base, rects).save(dst, format="PNG")
 except Exception:
     pass
 sys.exit(0)
 PY
 
+    # St reloads a CSS image whose file changes, and the login veil shows this
+    # one, so an unchanged picture is not written again under it.
     if [ -f "$tmp" ]; then
-        mv -f "$tmp" "$TARGET_WALL" 2>/dev/null || cp -f "$tmp" "$TARGET_WALL" 2>/dev/null || true
+        if ! cmp -s "$tmp" "$TARGET_WALL"; then
+            mv -f "$tmp" "$TARGET_WALL" 2>/dev/null || cp -f "$tmp" "$TARGET_WALL" 2>/dev/null || true
+        fi
         rm -f "$tmp"
     fi
 }
