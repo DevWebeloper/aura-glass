@@ -181,6 +181,12 @@ def check_classes(env):
         ("--top-bar-icon",): ["top-bar-icon"],
         ("--game-mode-button",): ["game-mode-button"],
         ("--no-game-mode-button",): ["game-mode-button"],
+        ("--game-mode-game-sound",): ["game-mode-sound"],
+        ("--no-game-mode-game-sound",): ["game-mode-sound"],
+        ("--game-mode-desktop-sound",): ["game-mode-sound"],
+        ("--no-game-mode-desktop-sound",): ["game-mode-sound"],
+        ("--game-mode-game-sound", "--no-game-mode-desktop-sound"):
+            ["game-mode-sound"],
         ("--no-popup-blur",): ["css", "popup-blur"],
         ("--no-window-blur",): ["css", "app-blur", "app-opacity"],
         ("--glass-style", "liquid"): ["glass-style"],

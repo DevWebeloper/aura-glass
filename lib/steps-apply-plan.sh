@@ -46,6 +46,7 @@ select_apply_actions() {
             --window-animation-speed|--window-animation-speed=*|--notification-animation-speed|--notification-animation-speed=*|--menu-animation-speed|--menu-animation-speed=*) _apply_add animation-speed ;;
             --top-bar-icon|--no-top-bar-icon) _apply_add top-bar-icon ;;
             --game-mode-button|--no-game-mode-button) _apply_add game-mode-button ;;
+            --game-mode-game-sound|--no-game-mode-game-sound|--game-mode-desktop-sound|--no-game-mode-desktop-sound) _apply_add game-mode-sound ;;
             --app-blur-allow|--app-blur-allow=*|--app-blur-block|--app-blur-block=*) _apply_add app-blur ;;
             # The level is written twice: the GTK stylesheet's alpha (css) and
             # Blur My Shell's window actor opacity, which is all a browser or
