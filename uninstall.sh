@@ -538,6 +538,8 @@ run rm -f "$CONF_DIR/bms-ref" "$CONF_DIR/bms-source" \
           "$CONF_DIR/adaptive-performance/reason" \
           "$CONF_DIR/openbar-patch" "$CONF_DIR/custom-osd-patch" \
           "$CONF_DIR/accent" "$CONF_DIR/glass-mode"
+# Which What's new list the settings app's window has been shown (gui/aura_glass_settings.py).
+run rm -f "$CONF_DIR/whats-new-seen"
 # The last full install's progress record and log (lib/progress.sh).
 run rm -rf "$CONF_DIR/last-install"
 # What the next update trusts as already installed (lib/steps-apply-plan.sh).
