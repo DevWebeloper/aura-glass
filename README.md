@@ -90,10 +90,10 @@ session. The settings app opens itself once on your next login.
 Each mode remembers its own tint and transparency. Switch between them in
 **Aura Glass Settings → Glass**, or run `./install.sh --settings-only --glass-mode performance -y`.
 
-Frosted has a **Liquid** style for the top bar and the dock: their edges bend
-what's behind them like a lens and catch a light rim. Both surfaces are then
-static blur, computed once per wallpaper, so it costs no GPU while you work. The
-dock then blurs the wallpaper instead of the windows passing behind it. Pick it
+Frosted has a **Liquid** style for the dock: its edges bend what's behind it
+like a lens and catch a light rim. The top bar stays frosted. The dock is then
+static blur, computed once per wallpaper, so it costs no GPU while you work, and
+it blurs the wallpaper instead of the windows passing behind it. Pick it
 in **Glass → Glass style**, or run `./install.sh --settings-only --glass-style liquid -y`.
 The **Vibrant** style lets the colours behind the top bar and the overview come
 through richer and a little brighter, as macOS vibrancy does. The dock keeps its
@@ -114,10 +114,11 @@ Your saved settings are never changed by this.
 
 For a couch or living-room PC, Aura Glass ties GNOME to your game controller:
 
-- **Game mode button** in Quick Settings: a 5-second countdown, then it takes
-  you to your gamescope (Steam) session. It shows only when gamescope, a Steam
-  game session and a way back to GNOME are installed. The settings app has a
-  **Game mode** page that checks all three and has a **Switch now** button.
+- **Game mode button** in Quick Settings: it asks once in a confirm dialog,
+  then takes you to your gamescope (Steam) session. It shows where gamescope
+  and its session are installed. The settings app's **Game mode** page checks
+  for gamescope, a Steam game session and a way back to GNOME, and has a
+  **Switch now** button.
 - **[Joydesk](https://github.com/DevWebeloper/joydesk)**, a recommended GNOME
   Shell extension: a game controller moves the pointer, clicks, scrolls and
   types with GNOME's on-screen keyboard, on the desktop and the lock screen.
@@ -220,6 +221,23 @@ menus, Quick Settings, notifications, dialogs and app windows all blur what's
 behind them, with corners that match the theme. You can also blur a single app
 from its window menu ("Blur This App").
 
+**Which GNOME theme has real blur?**
+A GNOME Shell theme alone can't blur: the shell's stylesheet has no backdrop
+blur. Blur comes from the Blur My Shell extension. Aura Glass installs a pinned,
+patched Blur My Shell and tunes the theme's transparency and corners to it, so
+the glass looks the same on the shell and in apps.
+
+**How is Aura Glass different from WhiteSur?**
+WhiteSur is a popular macOS-like theme for GTK and GNOME Shell. Aura Glass ships
+more than a theme: the theme (built on GNOME-macOS-Tahoe), a tuned Blur My Shell
+for real blur, matching icons, pointers and fonts, a settings app, a performance
+mode, and an uninstaller that puts everything back.
+
+**Does Aura Glass have a liquid glass style?**
+Yes. **Glass → Glass style → Liquid** gives the dock a lens edge and a light
+rim. The top bar stays frosted. **Vibrant**, **Tinted** and **Smoked** are the
+other styles.
+
 **Which GNOME versions and distros does it support?**
 GNOME Shell 48, 49, 50 and 51, on Wayland. Arch, CachyOS and EndeavourOS are
 the tested path. Fedora, Debian, Ubuntu and openSUSE have dependency mappings
@@ -243,7 +261,7 @@ lock screen too, and on the login screen if you opt in. Tested on GNOME 51.
 
 **Does Aura Glass have a game mode for Steam?**
 Yes. Where gamescope and a Steam game session are installed, a Game mode button
-in Quick Settings switches to that session after a 5-second countdown, and the
+in Quick Settings switches to that session after a confirm dialog, and the
 settings app's Game mode page checks your setup first.
 
 **Does it change the login screen?**

@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16">
   <circle cx="8" cy="8" r="6.2" fill="#bebebe" opacity="0.35"/>
   <path fill="#bebebe" fill-rule="evenodd" d="M8 1a7 7 0 1 1 0 14A7 7 0 0 1 8 1zm0 1.4a5.6 5.6 0 1 0 0 11.2A5.6 5.6 0 0 0 8 2.4z"/>
-  <path fill="none" stroke="#bebebe" stroke-width="1.4" stroke-linecap="round" d="M4.6 6.6a3.8 3.8 0 0 1 2.6-2.5"/>
+  <path fill="#bebebe" d="M3.40 6.32 A4.9 4.9 0 0 1 6.73 3.27 L7.07 4.52 A3.6 3.6 0 0 0 4.62 6.77 Z"/>
 </svg>
