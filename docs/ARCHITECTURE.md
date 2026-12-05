@@ -412,8 +412,10 @@ changes neither.
    `apply_app_blur`, so the memo and dconf change together.
 2. A **D-Bus bridge**, `io.github.DevWebeloper.AuraGlass` at
    `/io/github/DevWebeloper/AuraGlass`. Methods are `ListWindows`,
-   `GetFocusState`, `GetFullscreen`, `SetWindowOpacity`, `RefreshOpacity`, `ReloadTheme` and
-   `InspectOverviewState`; signals are `WindowsChanged` and `FocusChanged`.
+   `GetFocusState`, `GetFullscreen`, `SetWindowOpacity`, `RefreshOpacity`, `ReloadTheme`,
+   `InspectOverviewState` and `AskGameMode` (opens the game mode question for a
+   controller shortcut; false over a full-screen window or without a command
+   that takes the answer); signals are `WindowsChanged` and `FocusChanged`.
    Unprivileged GTK apps on Wayland have no other way to see the window list
    and the fullscreen state. Both the settings app and the adaptive worker use
    it.

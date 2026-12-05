@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="260" height="160" viewBox="0 0 260 160">
+  <!-- The game mode dialog's picture: a plain gamepad with the two middle buttons
+       (View and Menu on an Xbox pad) lit. Fixed colours: the theme is dark-only.
+       The extension shows it at 260x160 (the viewBox), so keep that ratio.
+       The comment sits inside <svg>: the shell sniffs the first 256 bytes for
+       "<svg" and calls the file plain XML (no picture) when it comes later. -->
+  <!-- body -->
+  <path d="M 70 30 C 90 26 170 26 190 30 C 220 30 232 45 238 70 L 250 120
+           C 255 145 235 158 215 148 C 202 141 190 120 175 112 L 85 112
+           C 70 120 58 141 45 148 C 25 158 5 145 10 120 L 22 70 C 28 45 40 30 70 30 Z"
+        fill="#ffffff" fill-opacity="0.07" stroke="#ffffff" stroke-opacity="0.85"
+        stroke-width="2.5" stroke-linejoin="round"/>
+
+  <!-- the other controls, dimmed -->
+  <g fill="none" stroke="#ffffff" stroke-opacity="0.4" stroke-width="2">
+    <circle cx="70" cy="62" r="14"/>
+    <circle cx="165" cy="94" r="12"/>
+    <path d="M 86 82 h 8 v 8 h 8 v 8 h -8 v 8 h -8 v -8 h -8 v -8 h 8 Z" stroke-linejoin="round"/>
+    <circle cx="190" cy="49" r="6"/>
+    <circle cx="178" cy="61" r="6"/>
+    <circle cx="202" cy="61" r="6"/>
+    <circle cx="190" cy="73" r="6"/>
+    <circle cx="130" cy="48" r="9"/>
+  </g>
+
+  <!-- View and Menu, lit -->
+  <g fill="#78aeed">
+    <circle cx="112" cy="70" r="13" fill-opacity="0.3"/>
+    <circle cx="148" cy="70" r="13" fill-opacity="0.3"/>
+    <circle cx="112" cy="70" r="8.5"/>
+    <circle cx="148" cy="70" r="8.5"/>
+  </g>
+  <!-- View: two windows; Menu: three lines -->
+  <g fill="none" stroke="#1a2a40" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round">
+    <rect x="106.5" y="65" width="7" height="6"/>
+    <rect x="110.5" y="69" width="7" height="6"/>
+    <path d="M 143.5 66.5 h 9 M 143.5 70 h 9 M 143.5 73.5 h 9"/>
+  </g>
+
+  <!-- labels -->
+  <g stroke="#78aeed" stroke-width="1.5" stroke-dasharray="2 3" stroke-linecap="round">
+    <path d="M 112 83 L 103 123"/>
+    <path d="M 148 83 L 157 123"/>
+  </g>
+  <g fill="#ffffff" font-family="Cantarell, 'Adwaita Sans', sans-serif" font-size="12"
+     font-weight="bold" text-anchor="middle">
+    <text x="101" y="140">View</text>
+    <text x="159" y="140">Menu</text>
+  </g>
+</svg>

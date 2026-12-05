@@ -90,8 +90,15 @@ const GDM_CONF_FILES = ['/etc/gdm/custom.conf', '/etc/gdm3/custom.conf', '/etc/g
 // may already be enabled, so the row is asked for again until it is there.
 const GAME_MODE_RETRY_MS = 500;
 const GAME_MODE_TRIES = 30;
-// The switch closes every open app, so it counts down where it can be cancelled.
-const GAME_MODE_COUNTDOWN_S = 5;
+// A command that has this token in it takes the answer from this dialog instead
+// of asking its own question: GAME_MODE_CHOICE=keep or close (keep GNOME open
+// or log it out), or back or end while game mode runs. One question, not two.
+const GAME_MODE_CHOICE_TOKEN = 'aura-glass-game-mode-choice';
+// Such a command writes "running" here while game mode is on, under
+// $XDG_RUNTIME_DIR. Only read.
+const GAME_MODE_STATE = ['game-mode-keep-apps', 'state'];
+// The dialog's picture, next to this file: where View and Menu are on a pad.
+const GAME_MODE_PAD = 'game-mode-pad.svg';
 
 // How far into a thumbnail, from each side, a held window means "a new workspace
 // here" rather than "this workspace". GNOME's 10px gave a quarter of an 81px
@@ -169,6 +176,9 @@ const DBUS_IFACE = `
     <method name="ReloadTheme"/>
     <method name="InspectOverviewState">
       <arg type="s" direction="out" name="state"/>
+    </method>
+    <method name="AskGameMode">
+      <arg type="b" direction="out" name="shown"/>
     </method>
     <signal name="FocusChanged">
       <arg type="b" name="fullscreen"/>
@@ -308,6 +318,24 @@ function gameModeCommand() {
     const command = GLib.build_filenamev([
         GLib.get_home_dir(), '.local', 'bin', 'switch-to-gamescope']);
     return GLib.file_test(command, GLib.FileTest.IS_EXECUTABLE) ? command : '';
+}
+
+function readText(path) {
+    try {
+        const [, bytes] = GLib.file_get_contents(path);
+        return new TextDecoder().decode(bytes);
+    } catch (error) {
+        return '';
+    }
+}
+
+function takesGameModeChoice(command) {
+    return readText(command).includes(GAME_MODE_CHOICE_TOKEN);
+}
+
+function gameModeRunning() {
+    return readText(GLib.build_filenamev(
+        [GLib.get_user_runtime_dir(), ...GAME_MODE_STATE])).trim() === 'running';
 }
 
 function gdmLogsInAutomatically() {
@@ -1313,22 +1341,22 @@ export default class AuraGlassBlurExtension extends Extension {
         this._gameModeButton = null;
     }
 
-    // Counts down, then switches. Cancel and Escape stop it, and so does
-    // disable(), which a screen lock calls: nothing logs out behind the lock.
+    // A command that takes the answer gets the one question below. Otherwise one
+    // plain confirm, with no timer (the user asked for none): the switch closes
+    // every open app, so it never happens without a click. disable(), which a
+    // screen lock calls, closes the dialog.
+    // True when a dialog is up.
     _askGameMode() {
         if (this._gameModeDialog)
-            return;
+            return true;
+        const command = gameModeCommand();
+        if (command && takesGameModeChoice(command))
+            return this._askGameModeChoice();
         const dialog = new ModalDialog();
         const content = new Dialog.MessageDialogContent({title: _('Switch to Game Mode?')});
         dialog.contentLayout.add_child(content);
 
-        const end = GLib.get_monotonic_time() + GAME_MODE_COUNTDOWN_S * GLib.USEC_PER_SEC;
-        const describe = seconds => {
-            content.description = seconds === 1
-                ? _('You will be logged out in 1 second. Open apps will close, so save your work first.')
-                : _('You will be logged out in %d seconds. Open apps will close, so save your work first.')
-                    .replace('%d', seconds);
-        };
+        content.description = _('You will be logged out. Open apps will close, so save your work first.');
         const finish = confirmed => {
             if (this._gameModeDialog !== dialog)
                 return;
@@ -1339,47 +1367,106 @@ export default class AuraGlassBlurExtension extends Extension {
         };
         dialog.setButtons([
             {label: _('Cancel'), action: () => finish(false), key: Clutter.KEY_Escape},
-            {label: _('Switch Now'), action: () => finish(true), default: true},
+            {label: _('Log Out and Switch'), action: () => finish(true), default: true},
         ]);
         dialog.connect('destroy', () => {
             if (this._gameModeDialog === dialog)
                 this._forgetGameModeDialog();
         });
 
-        describe(GAME_MODE_COUNTDOWN_S);
         if (!dialog.open()) {
             dialog.destroy();
-            return;
+            return false;
         }
         this._gameModeDialog = dialog;
-        this._gameModeCountdown = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, 1, () => {
-            const left = Math.round((end - GLib.get_monotonic_time()) / GLib.USEC_PER_SEC);
-            if (left > 0) {
-                describe(left);
-                return GLib.SOURCE_CONTINUE;
-            }
-            this._gameModeCountdown = 0;
-            finish(true);
-            return GLib.SOURCE_REMOVE;
+        return true;
+    }
+
+    // GNOME is logged out only on "Close GNOME", which is
+    // never the default. While game mode runs (we are on GNOME beside it) the
+    // question is the other one: back to the game, or end it.
+    _askGameModeChoice() {
+        const running = gameModeRunning();
+        const dialog = new ModalDialog();
+        dialog.contentLayout.add_child(new Dialog.MessageDialogContent(running ? {
+            title: _('Game Mode Is Running'),
+            description: _('Back to the Game: your game is still open.\nEnd Game Mode: closes Steam and brings your apps back.'),
+        } : {
+            title: _('Switch to Game Mode'),
+            description: _('Keep GNOME Open: your apps pause and come back as they were.\nClose GNOME: frees memory for the game, but closes your apps.'),
+        }));
+        dialog.contentLayout.add_child(this._gameModePad(running
+            ? _('Hold View + Menu on your controller for 1 second to switch between the game and GNOME.')
+            : _('Hold View + Menu on your controller for 1 second to open this.')));
+
+        const finish = choice => {
+            if (this._gameModeDialog !== dialog)
+                return;
+            this._forgetGameModeDialog();
+            dialog.close();
+            if (choice)
+                this._switchToGameMode(choice);
+        };
+        dialog.setButtons([
+            {label: _('Cancel'), action: () => finish(''), key: Clutter.KEY_Escape},
+            ...(running ? [
+                {label: _('End Game Mode'), action: () => finish('end')},
+                {label: _('Back to the Game'), action: () => finish('back'), default: true},
+            ] : [
+                {label: _('Close GNOME'), action: () => finish('close')},
+                {label: _('Keep GNOME Open'), action: () => finish('keep'), default: true},
+            ]),
+        ]);
+        dialog.connect('destroy', () => {
+            if (this._gameModeDialog === dialog)
+                this._forgetGameModeDialog();
         });
+        if (!dialog.open()) {
+            dialog.destroy();
+            return false;
+        }
+        this._gameModeDialog = dialog;
+        return true;
+    }
+
+    // The pad picture, with the shortcut under it. The size is the SVG's own.
+    _gameModePad(hint) {
+        const box = new St.BoxLayout({
+            // orientation, not vertical: St.BoxLayout dropped "vertical" in GNOME 49.
+            orientation: Clutter.Orientation.VERTICAL,
+            x_align: Clutter.ActorAlign.CENTER,
+            style: 'spacing: 10px; padding-top: 4px;',
+        });
+        const file = this.dir.get_child(GAME_MODE_PAD).get_path();
+        box.add_child(new St.Widget({
+            x_align: Clutter.ActorAlign.CENTER,
+            style: `width: 260px; height: 160px; background-image: url("${file}"); background-size: contain;`,
+        }));
+        const label = new St.Label({
+            text: hint,
+            x_align: Clutter.ActorAlign.CENTER,
+            style: 'font-size: 0.9em; color: rgba(255, 255, 255, 0.7); text-align: center;',
+        });
+        label.clutter_text.line_wrap = true;
+        box.add_child(label);
+        return box;
     }
 
     _forgetGameModeDialog() {
-        if (this._gameModeCountdown)
-            GLib.source_remove(this._gameModeCountdown);
-        this._gameModeCountdown = 0;
         this._gameModeDialog = null;
     }
 
-    _switchToGameMode() {
+    _switchToGameMode(choice = '') {
         const command = gameModeCommand();
         if (command) {
             try {
                 const launcher = new Gio.SubprocessLauncher({
                     flags: Gio.SubprocessFlags.STDOUT_SILENCE | Gio.SubprocessFlags.STDERR_SILENCE,
                 });
-                // For a command that asks for itself: the countdown already has.
+                // For a command that asks for itself: the dialog already has.
                 launcher.setenv('GAME_MODE_CONFIRMED', '1', true);
+                if (choice)
+                    launcher.setenv('GAME_MODE_CHOICE', choice, true);
                 launcher.spawnv([command]);
             } catch (error) {
                 this._gameModeFailed(error);
@@ -1749,6 +1836,20 @@ export default class AuraGlassBlurExtension extends Extension {
 
     InspectOverviewState() {
         return Main.overview.visible ? 'visible' : 'hidden';
+    }
+
+    // The game mode dialog, for a controller shortcut (View + Menu held). Only
+    // where the button is, and only for a command that takes the answer: the
+    // plain confirm logs out, and nobody may be at the screen to read it. Not over a full-screen
+    // window: a game may use View + Menu itself, and Enter on "Keep GNOME Open"
+    // closes the desktop Steam, and the game with it.
+    AskGameMode() {
+        const command = gameModeCommand();
+        if (!this._gameModeButton || this._fullscreen || !command || !takesGameModeChoice(command))
+            return [false];
+        Main.overview.hide();
+        Main.panel.closeQuickSettings();
+        return [this._gameModeDialog ? true : this._askGameModeChoice()];
     }
 
     // ---- keeping ListWindows fresh -----------------------------------------
