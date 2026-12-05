@@ -273,6 +273,12 @@ The last group of Appearance > Look has three rows over install.sh's look flags 
 - All three rows are insensitive while changes are pending, while a run (or a save) is going and while a preview is active (`look_rows_state`, refreshed from `_mark_dirty`, `_run_started` and `_sync_preview_bar`); the subtitle says why. Save writes the **applied** look, which is not what the page shows while changes are pending.
 - Search words: save, load, export, import, undo, look, backup.
 
+### What's new window
+
+`WhatsNewWindow` (`WHATS_NEW_ID`, a hand-kept id of the feature list: bump it when the list changes) is a 460 px toplevel opened through `open_over`. It has two switches, **Compact Quick Settings** and **Game mode button**, which start from the main window's rows (the game mode one with the same gating), a **Film grain** row whose button only switches to the Glass page (no value is set: there is no recommended amount), a **Christmas wallpaper** row that opens `gnome-control-center background` (only when the wallpaper is installed; choosing one stays the user's call) and a line about save, load and undo a look and the adaptive profile. **Apply** copies the two switches onto the main rows, closes, and presses the main Apply when either differs from what is installed (insensitive while a run is going); **Leave as is**, Escape and close change nothing.
+
+It opens by itself once per process, after the main window is presented, when `$CONF_DIR/whats-new-seen` does not hold `WHATS_NEW_ID` (so a fresh install sees it once too), and again from the **What's new** row on Updates. Only the automatic opening writes the file, on any way of closing.
+
 ### The header bar stays put
 
 The content pane's header is always revealed, on every page and at every scroll position (`Adw.ToolbarView`'s `reveal-top-bars` is never turned off). So the mode button, the title with its subtitle, the preview toggle and the main menu are always in view, and below 700sp the back button never scrolls away either. The bottom bar (Apply, the log, "Previewing" with Revert) and the sidebar with its search sit where they always did, the sidebar's header doubling as the window's drag handle.

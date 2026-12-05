@@ -114,6 +114,15 @@ SELF_WM_CLASS = APP_ID
 
 CONF_DIR = os.path.join(GLib.get_user_config_dir(), "aura-glass")
 
+# The id of the feature list the What's new window shows. Kept by hand, not
+# derived from the installed version: that is never persisted, and a checkout
+# on main reads v0.4.4+N, which changes with every commit. Bump it when the list
+# changes and the window opens once more.
+WHATS_NEW_ID = "0.5.0"
+WHATS_NEW_SEEN = os.path.join(CONF_DIR, "whats-new-seen")
+CHRISTMAS_WALLPAPER = os.path.expanduser(
+    "~/.local/share/backgrounds/aura-glass/hex-and-sticky-christmas.jpg")
+
 # Accents in the order install.sh lists them, with the default first so the row
 # reads as "purple, and eight others" rather than as an alphabetical list.
 ACCENTS = ["purple", "blue", "teal", "green", "yellow", "orange", "red", "pink",
@@ -5036,6 +5045,149 @@ class ApplyDialog(Adw.Window):
         self._on_done(ok)
 
 
+def mark_whats_new_seen():
+    """UI state for the What's new window alone: nothing else reads the file,
+    so it is not a resolver memo and does not go through remembering().
+    uninstall.sh removes it."""
+    try:
+        os.makedirs(CONF_DIR, exist_ok=True)
+        with open(WHATS_NEW_SEEN, "w", encoding="utf-8") as fh:
+            fh.write(WHATS_NEW_ID + "\n")
+    except OSError:
+        pass
+
+
+class WhatsNewWindow(Adw.Window):
+    """What the latest release added that is off or unchosen until someone says
+    so, with a switch for each one this window can set and a way to the rest.
+
+    Its two switches start from the main window's rows, and Apply copies them
+    back onto those rows and presses the main Apply, so the choice travels the
+    one path every other setting does. Leave as is, Escape and the close button
+    all mean the same thing: nothing is changed.
+
+    A window rather than an Adw.Dialog, for the reason open_over gives. Not an
+    AlertWindow, which is fixed at 400 wide and holds a body of text.
+    """
+
+    def __init__(self, window, auto=False):
+        super().__init__(title="What's new", default_width=460)
+        self._window = window
+        # Opened by the app rather than asked for: only that one counts as the
+        # list having been shown.
+        if auto:
+            self.connect("close-request", self._on_auto_close)
+
+        title = Gtk.Label(label="New in Aura Glass %s" % WHATS_NEW_ID,
+                          xalign=0)
+        title.add_css_class("title-2")
+
+        group = Adw.PreferencesGroup()
+        size_row = window._quick_settings_size_row
+        self._compact = Adw.SwitchRow(
+            title="Compact Quick Settings",
+            subtitle="Less space around the tiles",
+            active=size_row._ids[size_row.get_selected()] == "compact")
+        group.add(self._compact)
+
+        game_row = window._game_mode_button_row
+        ready = window._game_mode_state == "ready"
+        self._game = Adw.SwitchRow(
+            title="Game mode button",
+            subtitle=("A gamepad in Quick Settings that switches to the "
+                      "gamescope session. Shows after your next login"
+                      if ready else GAME_MODE_SUBTITLES[window._game_mode_state]),
+            active=game_row.get_active())
+        # The main row's own gating, so this one can never turn on what that
+        # one would not.
+        self._game.set_sensitive(game_row.get_sensitive())
+        group.add(self._game)
+
+        # No value is set here: there is no recommended amount of grain, so
+        # this only takes the person to the slider.
+        grain = Adw.ActionRow(
+            title="Film grain",
+            subtitle="Fine noise on the top bar, overview and lock screen")
+        adjust = Gtk.Button(label="Adjust…", valign=Gtk.Align.CENTER)
+        adjust.connect("clicked", self._on_adjust_grain)
+        grain.add_suffix(adjust)
+        group.add(grain)
+
+        if os.path.exists(CHRISTMAS_WALLPAPER):
+            wallpaper = Adw.ActionRow(
+                title="Christmas wallpaper",
+                subtitle="Added to your wallpapers")
+            choose = Gtk.Button(label="Choose…", valign=Gtk.Align.CENTER)
+            choose.connect("clicked", self._on_choose_wallpaper)
+            wallpaper.add_suffix(choose)
+            group.add(wallpaper)
+
+        also = Gtk.Label(
+            label="Also new: save, load and undo a look, and the adaptive "
+                  "profile, in this app.",
+            xalign=0, wrap=True)
+        also.add_css_class("dim-label")
+        also.add_css_class("caption")
+
+        leave = Gtk.Button(label="Leave as is")
+        leave.connect("clicked", lambda _b: self.close())
+        self._apply_button = Gtk.Button(label="Apply")
+        self._apply_button.add_css_class("suggested-action")
+        self._apply_button.set_sensitive(not window._running)
+        self._apply_button.connect("clicked", self._on_apply_choices)
+        buttons = Gtk.Box(spacing=12, halign=Gtk.Align.END)
+        buttons.append(leave)
+        buttons.append(self._apply_button)
+
+        body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=18,
+                       margin_top=12, margin_bottom=24, margin_start=24,
+                       margin_end=24)
+        body.append(title)
+        body.append(group)
+        body.append(also)
+        body.append(buttons)
+        view = Adw.ToolbarView(content=body)
+        view.add_top_bar(Adw.HeaderBar())
+        self.set_content(view)
+
+    def _on_auto_close(self, _window):
+        mark_whats_new_seen()
+        return False
+
+    def _on_adjust_grain(self, _button):
+        self.close()
+        self._window._sidebar.select_row(self._window._sidebar_rows["glass"])
+
+    def _on_choose_wallpaper(self, _button):
+        # Choosing a wallpaper stays the user's call (lib/steps-assets.sh), so
+        # GNOME's picker opens rather than a gsettings key being written.
+        try:
+            Gio.Subprocess.new(["gnome-control-center", "background"],
+                               Gio.SubprocessFlags.NONE)
+        except GLib.Error:
+            pass
+
+    def _on_apply_choices(self, _button):
+        win = self._window
+        # A run, or a preview revert finishing (a stale preview-active marker
+        # starts one at launch), makes _on_apply refuse with a toast. Checked
+        # here, before the rows move or the window closes, so the click does
+        # nothing instead of leaving the main window dirty and the choice lost.
+        if win._running or win._preview_terminal_requested:
+            return
+        compact = self._compact.get_active()
+        game = self._game.get_active()
+        size_row = win._quick_settings_size_row
+        size_row.set_selected(size_row._ids.index(
+            "compact" if compact else "normal"))
+        win._game_mode_button_row.set_active(game)
+        changed = (compact != (win._applied.quick_settings_size == "compact")
+                   or game != win._applied.game_mode_button)
+        self.close()
+        if changed and win._apply.get_sensitive():
+            win._on_apply(win._apply)
+
+
 class Window(Adw.ApplicationWindow):
     def __init__(self, app, repo):
         super().__init__(application=app, title="Aura Glass",
@@ -9344,6 +9496,9 @@ class Window(Adw.ApplicationWindow):
         page.add(repair)
         return page
 
+    def _open_whats_new(self, auto=False):
+        open_over(WhatsNewWindow(self, auto), self)
+
     def _build_updates_page(self):
         page = Adw.PreferencesPage()
 
@@ -9363,6 +9518,12 @@ class Window(Adw.ApplicationWindow):
         self._check_button.connect("clicked", self._on_check_updates)
         self._version_row.add_suffix(self._check_button)
         updates.add(self._version_row)
+
+        whats_new = Adw.ActionRow(title="What's new in %s" % WHATS_NEW_ID)
+        show_new = Gtk.Button(label="Show", valign=Gtk.Align.CENTER)
+        show_new.connect("clicked", lambda _b: self._open_whats_new())
+        whats_new.add_suffix(show_new)
+        updates.add(whats_new)
 
         # The one Install for the update on offer, on the row that already says
         # it is available. It used to have a row of its own, and the newest
@@ -10664,6 +10825,7 @@ class Application(Adw.Application):
         super().__init__(application_id=APP_ID,
                          flags=Gio.ApplicationFlags.HANDLES_COMMAND_LINE)
         self._requested_page = None
+        self._whats_new_checked = False
         self.add_main_option(
             "page", 0, GLib.OptionFlags.NONE, GLib.OptionArg.STRING,
             "Open directly on this page (e.g. apps)", "IDENT")
@@ -10690,6 +10852,19 @@ class Application(Adw.Application):
         if page and page in win._sidebar_rows:
             win._sidebar.select_row(win._sidebar_rows[page])
         win.present()
+        # Once per process, after the window is up, so it opens over a window
+        # that is already there rather than ahead of it.
+        if not self._whats_new_checked:
+            self._whats_new_checked = True
+            GLib.idle_add(self._show_whats_new_once, win)
+
+    def _show_whats_new_once(self, win):
+        if (os.path.isdir(CONF_DIR)
+                and read_memo("whats-new-seen") != WHATS_NEW_ID
+                and not win._running
+                and not win._preview_terminal_requested):
+            win._open_whats_new(auto=True)
+        return GLib.SOURCE_REMOVE
 
 
 def main():
