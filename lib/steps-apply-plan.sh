@@ -265,8 +265,12 @@ update_stamp() {   # PART [HASH-OF: another name in UPDATE_HASHES]
 update_wanted_extensions() {
     printf '%s\n' "${EXT_CORE[@]}" "$AURA_EXT_UUID" "$BMS_UUID"
     [ "${WANT_OSD:-1}" != 1 ] || echo custom-osd@neuromorph
+    local u
     if [ "${WANT_EXTRAS:-0}" = 1 ] && [ "${#EXT_EXTRA[@]}" -gt 0 ]; then
-        printf '%s\n' "${EXT_EXTRA[@]}"
+        for u in "${EXT_EXTRA[@]}"; do
+            # Never installed on this shell, so it is never "missing" either.
+            ext_unsupported_here "$u" || printf '%s\n' "$u"
+        done
     fi
 }
 

@@ -128,6 +128,14 @@ BMS_OSD_PATCH="blur-my-shell-osd-corners.patch"
 CUSTOMOSD_REPO="https://github.com/neuromorph/custom-osd.git"
 CUSTOMOSD_REF="334ac17e9348"     # last upstream commit; patched for GNOME 50
 
+# Joydesk (use a game controller on the desktop and lock screen) is not on
+# extensions.gnome.org, so it is cloned at a pinned commit like Custom OSD and
+# installed by its own ./install.sh (install_joydesk). Its metadata supports
+# GNOME 51 only, so nothing else fetches it.
+JOYDESK_UUID="joydesk@devwebeloper.github.io"
+JOYDESK_REPO="https://github.com/DevWebeloper/joydesk.git"
+JOYDESK_REF="5c2a778e2a15"     # the v0.1.0 tag (2026-12-05), first public release
+
 COLLOID_REPO="https://github.com/vinceliuice/Colloid-icon-theme.git"
 COLLOID_REF="c9e702beb96f"
 
@@ -226,6 +234,7 @@ EXT_EXTRA_RECOMMENDED=(
     kiwimenu@kemma
     copyous@boerdereinar.dev
     wiggly@mojarch
+    joydesk@devwebeloper.github.io
 )
 
 EXT_EXTRA_ALL=(
@@ -235,6 +244,7 @@ EXT_EXTRA_ALL=(
     kiwimenu@kemma
     copyous@boerdereinar.dev
     wiggly@mojarch
+    joydesk@devwebeloper.github.io
     restartto@tiagoporsch.github.io
 )
 
@@ -248,9 +258,17 @@ EXT_EXTRA_ALL=(
 EXT_EXTRA_ADDED_LATER=(
     wiggly@mojarch
     status-tray@keithvassallo.com
+    joydesk@devwebeloper.github.io
 )
 
 # Catalogued and installable, but never switched on by a pack.
+#
+# Joydesk is in no list of this kind on purpose. It is installed with the pack
+# and left off like these, but what turns it on is the user's yes (--joydesk or
+# the Extensions page, remembered as the `joydesk` memo), not a setting the
+# installer made that it would undo, so the accent opt-in these arrays serve
+# (disable_accent_overriders, aura-glass-ext's accent-from-wallpaper memo) must
+# not touch it. See joydesk_choice.
 EXT_NO_AUTO_ENABLE=()
 
 # Active selection of extra extensions (defaults to recommended pack)
@@ -282,6 +300,8 @@ ext_description() {
             printf 'Copyous — Modern clipboard history manager with preview' ;;
         wiggly@mojarch)
             printf 'Wiggly — Shake the mouse to magnify the cursor and find it' ;;
+        joydesk@devwebeloper.github.io)
+            printf 'Joydesk — Use a game controller on the desktop and lock screen' ;;
         restartto@tiagoporsch.github.io)
             printf 'Restart To — Adds UEFI/BIOS reboot entries in power menu' ;;
         *)

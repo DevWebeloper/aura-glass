@@ -254,6 +254,7 @@ run dconf reset -f /org/gnome/shell/extensions/hotedge/
 run dconf reset -f /org/gnome/shell/extensions/wiggly/
 run dconf reset -f /org/gnome/shell/extensions/appindicator/
 run dconf reset -f /org/gnome/shell/extensions/status-tray/
+run dconf reset -f /org/gnome/shell/extensions/joydesk/
 ok "all extension configs reset to their defaults"
 
 # ------------------------------------------------------------------- units --
@@ -345,7 +346,7 @@ if [ "$REMOVE_EXTENSIONS" = 1 ]; then
              tiling-assistant@leleat-on-github \
              quick-settings-audio-panel@rayzeq.github.io \
              add-to-steam@pupper.space copyous@boerdereinar.dev \
-             wiggly@mojarch; do
+             wiggly@mojarch joydesk@devwebeloper.github.io; do
         if [ -d "$EXT_DIR/$u" ]; then
             run gnome-extensions disable "$u" 2>/dev/null || true
             dequeue_extension "$u" 2>/dev/null || true
@@ -502,6 +503,7 @@ run rm -f "$CONF_DIR/bms-ref" "$CONF_DIR/bms-source" \
           "$CONF_DIR/rounded-blur-choice" \
           "$CONF_DIR/extension-pack" \
           "$CONF_DIR/extension-catalog" \
+          "$CONF_DIR/joydesk" "$CONF_DIR/joydesk-ref" \
           "$CONF_DIR/dconf-shipped" \
           "$CONF_DIR/osd" "$CONF_DIR/osd-device-name" "$CONF_DIR/osd-style" \
           "$CONF_DIR/osd-opacity" "$CONF_DIR/osd-tint" \

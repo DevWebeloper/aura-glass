@@ -68,7 +68,7 @@ for:
 - **Blur behind app windows.** Every app window (the default) or GTK and GNOME apps only. The install is always frosted; Performance is a switch in the settings app.
 - **Window opacity.** Anywhere from 70 % to 100 %: 90 % balanced (default), 82 % deep, 95 % subtle.
 - **Icons, pointer, pointer size, interface font.** The pointer size follows your display: 24 px at 1080p, 32 px at 1440p, 48 px at 4K, or 64 px for extra large.
-- **Extensions.** The wizard offers Full (all 7) or Minimal. `--recommended` (6 curated) and `--extensions LIST` pick a smaller set from the command line.
+- **Extensions.** The wizard offers Full (all 8) or Minimal. `--recommended` (7 curated) and `--extensions LIST` pick a smaller set from the command line.
 - **Login screen (GDM).** On by default, and can be turned off. Themed and blurred, with live wallpaper sync. This needs `sudo`.
 
 Non-interactive: `./install.sh --full -y`.

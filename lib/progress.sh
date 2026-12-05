@@ -354,6 +354,8 @@ verify_install() {
     fi
     local u title state
     for u in "${want[@]}"; do
+        # Joydesk is installed on GNOME 51 only; elsewhere it is not a failure.
+        ext_unsupported_here "$u" && continue
         title="$(ext_description "$u" 2>/dev/null || true)"
         title="${title%% — *}"
         title="${title:-$u}"
@@ -374,7 +376,8 @@ verify_install() {
         esac
         if is_extension_enabled "$u"; then
             verify_check ok Extensions "$title"
-        elif ext_never_auto_enabled "$u"; then
+        elif ext_never_auto_enabled "$u" \
+             || { [ "$u" = "$JOYDESK_UUID" ] && [ "$(joydesk_choice)" != 1 ]; }; then
             verify_check ok Extensions "$title (installed, off on purpose)"
         else
             verify_check warn Extensions "$title" \

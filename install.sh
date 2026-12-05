@@ -83,13 +83,17 @@ WANT_EXTRAS=1
 EXT_LIST=""        # comma-separated UUIDs, replacing the pack. Empty = a pack
 EXT_LIST_EXPLICIT=""
 # Set by any flag, or any wizard answer, that picks the pack. Unset, the pack
-# is the remembered one ($CONF_DIR/extension-pack), and then the Recommended six.
+# is the remembered one ($CONF_DIR/extension-pack), and then the Recommended seven.
 EXT_PACK_EXPLICIT=""
 WANT_ICONS=1
 WANT_CURSORS=1
 WANT_DEPS=1
 WANT_OSD=1
 OSD_EXPLICIT=""
+# Joydesk is installed with the pack and enabled only on a yes. Empty is no
+# answer yet: the `joydesk` memo, and then leaving it as it is (joydesk_choice).
+WANT_JOYDESK=""
+JOYDESK_EXPLICIT=""
 OSD_DEVICE_NAME=""  # empty = remembered choice, then 0
 OSD_DEVICE_NAME_EXPLICIT=""
 OSD_STYLE=""        # empty = remembered choice, then capsule
@@ -218,12 +222,12 @@ ${C_BLD}aura-glass${C_OFF} — a fluid frosted-glass desktop for GNOME 48-51
     --interactive     launch the interactive setup wizard explicitly
     --accent COLOR    accent to build around (default: $ACCENT_DEFAULT, and
                       remembered for later runs). One of: $VALID_ACCENTS
-    --recommended     Core package: the foundation plus six curated optional
+    --recommended     Core package: the foundation plus seven curated optional
                       extensions (the default)
     --full            Complete Experience: every optional piece at once — all
-                      7 extra extensions, plus icons, cursors and OSD
+                      8 extra extensions, plus icons, cursors and OSD
     --extras          alias for --recommended (Core)
-    --all-extras      Complete Experience extension package: all 7 optionals
+    --all-extras      Complete Experience extension package: all 8 optionals
     --no-extras       Minimal package: the foundation only, with no optionals
     --minimal         alias for --no-extras (Minimal)
     --extensions LIST comma-separated extension UUIDs to install instead of a
@@ -231,6 +235,10 @@ ${C_BLD}aura-glass${C_OFF} — a fluid frosted-glass desktop for GNOME 48-51
                       Each must be one --all-extras would install. An empty list
                       is the same as --no-extras. This is what the setup
                       wizard's per-extension list sends
+    --joydesk         switch on Joydesk (use a game controller on the desktop
+                      and lock screen), which the packs install but leave off.
+                      GNOME 51 only. Remembered for later runs
+    --no-joydesk      keep Joydesk off, and switch it off if it was on
     --grain N         film grain over blurred surfaces, 0-1. Default is 0
     --no-grain        no grain at all (same as --grain 0, and the default)
     --glass-style S   the material on the glass: frosted (default, plain blur),
@@ -589,6 +597,8 @@ parse_flags() {
         --icons=*)       ICONS="${1#*=}"; ICONS_EXPLICIT=1; EXPLICIT_FLAGS=1; shift ;;
         --system-icons)  SYSTEM_ICONS="${2:-}"; SYSTEM_ICONS_EXPLICIT=1; EXPLICIT_FLAGS=1; shift 2 ;;
         --system-icons=*) SYSTEM_ICONS="${1#*=}"; SYSTEM_ICONS_EXPLICIT=1; EXPLICIT_FLAGS=1; shift ;;
+        --joydesk)       WANT_JOYDESK=1; JOYDESK_EXPLICIT=1; EXPLICIT_FLAGS=1; shift ;;
+        --no-joydesk)    WANT_JOYDESK=0; JOYDESK_EXPLICIT=1; EXPLICIT_FLAGS=1; shift ;;
         --osd)           WANT_OSD=1; OSD_EXPLICIT=1; EXPLICIT_FLAGS=1; shift ;;
         --no-osd)        WANT_OSD=0; OSD_EXPLICIT=1; EXPLICIT_FLAGS=1; shift ;;
         --osd-device-name)    OSD_DEVICE_NAME=1; OSD_DEVICE_NAME_EXPLICIT=1; EXPLICIT_FLAGS=1; shift ;;
@@ -1161,6 +1171,32 @@ EOF
             WANT_EXTRAS=1
             EXT_EXTRA=("${EXT_EXTRA_ALL[@]}")
             printf '  %s✓%s Full Experience selected (%d optional extensions)\n\n' "$C_GRN" "$C_OFF" "${#EXT_EXTRA[@]}"
+            ;;
+    esac
+
+    # Same question, wording and default as the GTK wizard's Joydesk switch on
+    # page_extensions: asked only where the answer can matter, a pack that
+    # includes it on GNOME 51 (its metadata supports nothing else). Pre-filled
+    # from the memo the way the device-name question is, so Enter keeps what
+    # was chosen last time.
+    case " ${EXT_EXTRA[*]} " in
+        *" $JOYDESK_UUID "*)
+            if [ "$(gnome_major 2>/dev/null || echo 0)" = 51 ]; then
+                WANT_JOYDESK=0
+                joydesk_hint='[y/N]'
+                if [ "$(cat "$CONF_DIR/joydesk" 2>/dev/null || true)" = 1 ]; then
+                    WANT_JOYDESK=1
+                    joydesk_hint='[Y/n]'
+                fi
+                printf '  Use a game controller on the desktop (Joydesk)? %s%s%s: ' "$C_DIM" "$joydesk_hint" "$C_OFF"
+                read -r ans_joydesk || ans_joydesk=""
+                case "${ans_joydesk,,}" in
+                    y|yes) WANT_JOYDESK=1 ;;
+                    n|no)  WANT_JOYDESK=0 ;;
+                esac
+                JOYDESK_EXPLICIT=1
+                printf '\n'
+            fi
             ;;
     esac
 

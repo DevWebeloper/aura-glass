@@ -37,7 +37,7 @@ For "which file draws this button / owns this setting", use
 | `steps.sh` | Upstream pins, paths (`CONF_DIR`, `EXT_DIR`, `SRC_CACHE`, `BACKUP_DIR`), extension arrays and `ext_description`, `preflight`, `install_theme`, `finish`. **Sourced first**, because flag parsing reads `CONF_DIR`. |
 | `steps-migrate.sh` | Moving from `tahoe-glass` to `aura-glass`: `migrate_legacy_names`, `merge_backups`, `adopt_theme_dir`, `sweep_theme_orphans`. The one-time solid-era migration, `migrate_solid_era`. |
 | `steps-look.sh` | Saving, loading and undoing a look: `LOOK_KEYS` (every key with its value regex), `look_parse` (checks a file whole), `look_collect`/`look_render`, `look_save`, `look_handle` (called by `install.sh` after `reset_remembered_choices`), `look_replace_memos`, the raw stash and its restore, `look_snapshot_begin`/`look_exit` (the undo snapshot `$C/backups/last-look`). Sourced after `steps-migrate.sh`. |
-| `steps-extensions.sh` | EGO installs, the pinned BMS and Custom OSD builds plus patches, the first-party extension (`install_aura_ext`), enable/queue helpers, `refresh_bms_after_dconf`, `disable_retired_extensions`. |
+| `steps-extensions.sh` | EGO installs, the pinned BMS and Custom OSD builds plus patches, `install_joydesk` (pinned Joydesk, GNOME 51 only) with `joydesk_choice`, `switch_off_joydesk` and `ext_unsupported_here`, the first-party extension (`install_aura_ext`), enable/queue helpers, `refresh_bms_after_dconf`, `disable_retired_extensions`. |
 | `steps-assets.sh` | Icon packs (Colloid, Reversal, Hatter, MacTahoe) and accent mapping (`icon_base`, `accent_to_*`); pointers (Adwaita, AOSP, MacTahoe, Moga, original); `install_wallpapers`. |
 | `steps-fonts.sh` | `--font` installs: Inter, MiSans (Latin + Arabic), SF Pro. |
 | `steps-modes.sh` | Glass modes: `resolve_glass_mode`, `apply_glass_mode`, the drawers (`seed_glass_mode`, `load_glass_mode_memos`, `save_glass_mode_memos`), `remember_glass_mode`. |
@@ -214,7 +214,7 @@ the GPU. **Agents never run these.** Humans only: `preview.sh`,
                                               aura_glass_{operation,adaptive}.py
 ~/.local/share/applications/io.github.DevWebeloper.AuraGlassSettings.desktop
 ~/.local/share/icons/hicolor/scalable/apps/io.github.DevWebeloper.AuraGlassSettings.svg
-~/.local/share/gnome-shell/extensions/        user-theme, blur-my-shell, custom-osd, aura-glass-blur, extras
+~/.local/share/gnome-shell/extensions/        user-theme, blur-my-shell, custom-osd, aura-glass-blur, joydesk, extras
 ~/.local/share/icons/, ~/.icons/              icon and pointer packs
 ~/.local/share/icons/Aura-Lucide--<pack>/     system icon overlays from --system-icons
 ~/.local/share/fonts/aura-glass/              fonts from --font

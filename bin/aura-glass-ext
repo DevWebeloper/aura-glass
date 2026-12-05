@@ -109,6 +109,8 @@ cmd_list() {
     for uuid in "${EXT_CORE[@]}" "$AURA_EXT_UUID" \
                 "$BMS_UUID" \
                 custom-osd@neuromorph "${EXT_EXTRA_ALL[@]}"; do
+        # Not offered where it can only fail to install, so no Install button.
+        ext_unsupported_here "$uuid" && continue
         [ "$first" = 1 ] || printf ',\n'
         first=0
         printf '  {"uuid": "%s", "tier": "%s", "description": "%s", ' \
@@ -123,6 +125,17 @@ cmd_list() {
     printf '\n]\n'
 }
 
+# Joydesk's opt-in is the `joydesk` memo, which enable_extensions reads on the
+# next run: without it a re-run would not know this was a yes or a no. Written
+# as the install flags would, so the switch here and --joydesk agree, and only
+# once the switch has taken, so a refused one does not leave an answer behind.
+remember_joydesk() {
+    if [ "$1" = "$JOYDESK_UUID" ] && remembering; then
+        mkdir -p "$CONF_DIR"
+        printf '%s\n' "$2" > "$CONF_DIR/joydesk"
+    fi
+}
+
 cmd_enable() {
     # Turning one of these on here is the opt-in the installer honours. Without
     # the memo apply_gsettings switches it straight back off at the next Apply,
@@ -132,6 +145,7 @@ cmd_enable() {
         printf '1\n' > "$CONF_DIR/accent-from-wallpaper"
     fi
     if run gnome-extensions enable "$1" 2>/dev/null; then
+        remember_joydesk "$1" 1
         ok "enabled $1"
         return 0
     fi
@@ -139,6 +153,7 @@ cmd_enable() {
     # shell refuses a UUID it has not loaded, and on Wayland it cannot load one
     # that appeared after login.
     if enqueue_extension "$1"; then
+        remember_joydesk "$1" 1
         ok "$1 queued — active after logout"
     else
         die "could not enable $1"
@@ -146,15 +161,16 @@ cmd_enable() {
 }
 
 cmd_disable() {
+    local off=0
     # And switching it off again withdraws it, so the accent goes back to being
     # the installer's to set.
     if ext_never_auto_enabled "$1" && [ "${DRY_RUN:-0}" != 1 ]; then
         rm -f "$CONF_DIR/accent-from-wallpaper"
     fi
-    run gnome-extensions disable "$1" 2>/dev/null || true
+    run gnome-extensions disable "$1" 2>/dev/null && off=1
     # The key, not just the shell, so it stays disabled across a logout even
     # when the running shell would not take the command.
-    python3 - "$1" <<'PY' || warn "could not take $1 out of enabled-extensions"
+    if python3 - "$1" <<'PY'
 import subprocess, sys
 uuid = sys.argv[1]
 key = ["gsettings", "get", "org.gnome.shell", "enabled-extensions"]
@@ -170,6 +186,15 @@ items = [i for i in items if i != uuid]
 subprocess.run(["gsettings", "set", "org.gnome.shell", "enabled-extensions",
                 str(GLib.Variant("as", items))], check=True)
 PY
+    then
+        off=1
+    else
+        warn "could not take $1 out of enabled-extensions"
+    fi
+    # A recorded no rather than a removed memo: with none, a re-run leaves
+    # Joydesk as it finds it, and this switch-off would not hold. Written when
+    # the shell or the key took the switch-off, not when neither did.
+    if [ "$off" = 1 ]; then remember_joydesk "$1" 0; fi
     ok "disabled $1"
 }
 
@@ -182,7 +207,7 @@ cmd_remove() {
     ok "removed $1"
 }
 
-# The three that are built from a pinned commit rather than downloaded, because
+# The four that are built from a pinned commit rather than downloaded, because
 # no published release works on the shell versions this targets. Routed to their
 # own installers so a single-extension install matches what a full one does.
 cmd_install() {
@@ -190,6 +215,10 @@ cmd_install() {
         "$AURA_EXT_UUID")       install_aura_ext ;;
         "$BMS_UUID")            install_bms ;;
         custom-osd@neuromorph)  install_custom_osd ;;
+        # Built from a pinned checkout with its own installer, and for GNOME 51
+        # only; install_joydesk returns 1 when it installed nothing, which stops
+        # this before cmd_enable queues a copy that is not there.
+        "$JOYDESK_UUID")        install_joydesk ;;
         # Downloaded like the rest, then patched as install_extensions does.
         wiggly@mojarch)         install_ext_ego "$1" && patch_wiggly_extension ;;
         *)                      install_ext_ego "$1" ;;
@@ -200,9 +229,21 @@ cmd_install() {
 cmd_pack() {
     local uuid
     for uuid in "$@"; do
-        ext_installed "$uuid" || install_ext_ego "$uuid" || true
+        ext_unsupported_here "$uuid" && continue
+        if ! ext_installed "$uuid"; then
+            case "$uuid" in
+                "$JOYDESK_UUID") install_joydesk || true ;;
+                *)               install_ext_ego "$uuid" || true ;;
+            esac
+        fi
         ext_installed "$uuid" || continue
         [ "$uuid" = wiggly@mojarch ] && patch_wiggly_extension
+        # Installed with the pack and switched on only by a yes, here as in
+        # install.sh's enable_extensions: pressing "All" is not that yes.
+        if [ "$uuid" = "$JOYDESK_UUID" ] && [ "$(joydesk_choice)" != 1 ]; then
+            skip "$uuid installed but not enabled — turn it on from its own switch"
+            continue
+        fi
         # A pack installs these and stops there, the same way install.sh's does.
         # Wanting the wallpaper to pick the accent is a choice about one
         # extension, not something to arrive at by pressing "All".

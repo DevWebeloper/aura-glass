@@ -397,6 +397,80 @@ install_custom_osd() {
     ok "$uuid (patched for GNOME $GNOME_MAJOR)"
 }
 
+# Joydesk lets a game controller drive the desktop and the lock screen. It is
+# on neither extensions.gnome.org nor a distro, so it is cloned at JOYDESK_REF
+# and installed by the checkout's own ./install.sh, which copies it under
+# $HOME, compiles its schema and enables nothing: switching it on is
+# enable_extensions' business and follows the user's answer (joydesk_choice).
+# Its metadata supports GNOME 51 only, so any other shell skips before fetching.
+#
+# Never fatal. A pack that includes it must still install on a machine where
+# the repository, git or its installer is out of reach, so every failure is a
+# warning and a return of 1 — which callers ignore, and which keeps
+# `aura-glass-ext install` from enabling a copy that is not there.
+install_joydesk() {
+    local uuid="$JOYDESK_UUID" src="$SRC_CACHE/joydesk" head
+
+    if [ "${GNOME_MAJOR:-}" != 51 ]; then
+        skip "$uuid supports GNOME 51 only — not installed on GNOME ${GNOME_MAJOR:-?}"
+        return 1
+    fi
+
+    # Same test as Blur My Shell's: the directory alone is not enough, because
+    # a pin that moved has to reach a machine that already has the old build.
+    if [ "${FORCE:-0}" != 1 ] && [ -f "$EXT_DIR/$uuid/metadata.json" ] \
+       && [ "$(cat "$CONF_DIR/joydesk-ref" 2>/dev/null || true)" = "$JOYDESK_REF" ]; then
+        skip "$uuid already installed from $JOYDESK_REF"
+        return 0
+    fi
+
+    info "installing Joydesk from $JOYDESK_REF"
+    clone_pinned "$JOYDESK_REPO" "$JOYDESK_REF" "$src" || true
+    if [ "${DRY_RUN:-0}" = 1 ]; then
+        info "dry-run: run $src/install.sh"
+        return 0
+    fi
+    # clone_pinned does not say when it failed: its last command is a clean, so
+    # a fetch that missed leaves the old checkout in place and still returns 0.
+    # What is on disk is checked instead, so a stale tree is never stamped as
+    # the pinned one.
+    head="$(git -C "$src" rev-parse HEAD 2>/dev/null || true)"
+    if [ -z "$head" ] || [ "${head#"$JOYDESK_REF"}" = "$head" ] || [ ! -f "$src/install.sh" ]; then
+        warn "$uuid: could not fetch $JOYDESK_REF from $JOYDESK_REPO — skipped"
+        return 1
+    fi
+
+    if ! run bash -c 'cd "$1" && ./install.sh' _ "$src"; then
+        warn "$uuid: its installer failed — skipped"
+        return 1
+    fi
+    [ -d "$EXT_DIR/$uuid" ] \
+        || { warn "$uuid: its installer did not put it under $EXT_DIR — skipped"; return 1; }
+    mkdir -p "$CONF_DIR"
+    printf '%s\n' "$JOYDESK_REF" > "$CONF_DIR/joydesk-ref"
+    ok "$uuid"
+}
+
+# Whether this shell can run UUID at all. Only Joydesk has a limit, and it is
+# why the lists that say what a run should have installed (verify_install,
+# update_wanted_extensions) leave it out elsewhere: it is never installed there,
+# and naming it would make every run report a part that cannot finish.
+ext_unsupported_here() {
+    [ "$1" = "$JOYDESK_UUID" ] && [ "${GNOME_MAJOR:-}" != 51 ]
+}
+
+# What was said about Joydesk: 1 (yes), 0 (no), or nothing when it was never
+# asked. A typed --joydesk/--no-joydesk is WANT_JOYDESK; otherwise the
+# `joydesk` memo, which enable_extensions writes for a typed flag and
+# bin/aura-glass-ext writes when the Extensions page switches it. Nothing is the third answer on purpose: Joydesk is installed
+# with the pack, and a run that was never told either way leaves it as it is
+# rather than deciding for someone who may have turned it on by hand.
+joydesk_choice() {
+    local v="${WANT_JOYDESK-}"
+    [ -n "$v" ] || v="$(cat "$CONF_DIR/joydesk" 2>/dev/null || true)"
+    case "$v" in 1|0) printf '%s' "$v" ;; esac
+}
+
 # What was on the machine before this run, which is how enable_extensions tells
 # an extension the user switched off from one that has only just arrived. Its
 # own step because an update can run enable_extensions without install_extensions.
@@ -442,7 +516,12 @@ install_extensions() {
 
     if [ "${WANT_EXTRAS:-0}" = 1 ] && [ "${#EXT_EXTRA[@]}" -gt 0 ]; then
         step "Installing optional extensions (${#EXT_EXTRA[@]} selected)"
-        for u in "${EXT_EXTRA[@]}"; do install_ext_ego "$u" || true; done
+        for u in "${EXT_EXTRA[@]}"; do
+            case "$u" in
+                "$JOYDESK_UUID") install_joydesk || true ;;
+                *)               install_ext_ego "$u" || true ;;
+            esac
+        done
     fi
     replace_appindicator
     install_copyous_deps
@@ -726,7 +805,31 @@ enable_extensions() {
         want+=("${EXT_EXTRA[@]}")
     fi
 
+    # An answer typed this run is remembered here, where it is applied, for the
+    # next run and for the Extensions page to read back. Not in
+    # install_extensions: an update can run this step without that one.
+    if remembering && [ -n "${JOYDESK_EXPLICIT:-}" ]; then
+        mkdir -p "$CONF_DIR"
+        printf '%s\n' "${WANT_JOYDESK:-0}" > "$CONF_DIR/joydesk"
+    fi
+
+    # Joydesk's answer applies wherever it is installed, in the pack or not: a
+    # --no-joydesk with --minimal still switches an installed copy off.
+    case " ${want[*]} " in
+        *" $JOYDESK_UUID "*) ;;
+        *) want+=("$JOYDESK_UUID") ;;
+    esac
+
+    local opted_in
     for u in "${want[@]}"; do
+        opted_in=0
+        if [ "$u" = "$JOYDESK_UUID" ] && [ ! -d "$EXT_DIR/$u" ]; then
+            # Nothing to switch. The memo above already holds the answer, and
+            # the install that follows a pack or `aura-glass-ext install` reads it.
+            [ "$(joydesk_choice)" = 1 ] \
+                && info "$u is not installed — your yes is remembered for when it is"
+            continue
+        fi
         # Installed, listed, and left off. EXT_NO_AUTO_ENABLE says why: these
         # undo a setting the installer was told to make, so being in a pack
         # buys them an install and not an enable.
@@ -738,11 +841,23 @@ enable_extensions() {
             skip "$u not installed — not enabling"
             continue
         fi
-        if is_in_disabled_extensions "$u"; then
+        # Joydesk follows the user's answer and nothing else. A yes typed this
+        # run enables it even over an earlier switch-off (the yes is newer than
+        # that one); a remembered yes does not, so it is kept off like every
+        # other extra the user turned off in GNOME's Extensions app. A no puts
+        # it back, and no answer at all leaves it exactly as found.
+        if [ "$u" = "$JOYDESK_UUID" ]; then
+            case "$(joydesk_choice)" in
+                1) [ "${WANT_JOYDESK-}" = 1 ] && opted_in=1 ;;
+                0) switch_off_joydesk; continue ;;
+                *) skip "$u installed, left as it is — no answer given (--joydesk turns it on)"; continue ;;
+            esac
+        fi
+        if [ "$opted_in" = 0 ] && is_in_disabled_extensions "$u"; then
             skip "$u is in disabled-extensions — keeping disabled"
             continue
         fi
-        if [ "$is_update" = 1 ] && [ -n "${PRE_INSTALLED_EXTS[$u]:-}" ] && ! is_extension_enabled "$u"; then
+        if [ "$opted_in" = 0 ] && [ "$is_update" = 1 ] && [ -n "${PRE_INSTALLED_EXTS[$u]:-}" ] && ! is_extension_enabled "$u"; then
             if [ "$u" != "tiling-assistant@leleat-on-github" ]; then
                 skip "$u was disabled by the user — keeping disabled"
                 continue
@@ -770,6 +885,24 @@ enable_extensions() {
             warn "could not enable $u"
         fi
     done
+}
+
+# The other half of a yes: Joydesk answered no is Joydesk off, including when it
+# was on. Same two steps disable_accent_overriders takes, and for the same
+# reason: `gnome-extensions disable` goes through the running shell, which can
+# decline a UUID it never loaded, so the gsettings key is cleared as well.
+switch_off_joydesk() {
+    if ! is_extension_enabled "$JOYDESK_UUID"; then
+        skip "$JOYDESK_UUID stays off (--no-joydesk)"
+        return 0
+    fi
+    if [ "${DRY_RUN:-0}" = 1 ]; then
+        info "dry-run: disable $JOYDESK_UUID (--no-joydesk)"
+        return 0
+    fi
+    gnome-extensions disable "$JOYDESK_UUID" 2>/dev/null || true
+    dequeue_extension "$JOYDESK_UUID" || true
+    ok "switched off $JOYDESK_UUID (--no-joydesk)"
 }
 
 # Whether a UUID is one no pack may switch on. See EXT_NO_AUTO_ENABLE.

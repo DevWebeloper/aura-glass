@@ -362,10 +362,10 @@ Catalogued in `lib/steps.sh`:
 | Tier | Contents |
 |---|---|
 | core | `user-theme@…` (from EGO), plus `blur-my-shell@aunetx` and `custom-osd@neuromorph` built from pinned commits, plus the first-party `aura-glass-blur@aura-glass.local` |
-| `EXT_EXTRA_RECOMMENDED` (6) | Status Tray, Tiling Assistant, Hot Edge, Kiwi Menu, Copyous, Wiggly |
-| `EXT_EXTRA_ALL` (7) | the six plus Restart To |
+| `EXT_EXTRA_RECOMMENDED` (7) | Status Tray, Tiling Assistant, Hot Edge, Kiwi Menu, Copyous, Wiggly, Joydesk (built from a pinned commit by `install_joydesk`, GNOME 51 only, enabled only on a yes: `--joydesk`) |
+| `EXT_EXTRA_ALL` (8) | the seven plus Restart To |
 | `EXT_EXTRA_ADDED_LATER` | recommended extensions a remembered pack never offered; added to it on an update (`extension-catalog`) |
-| `EXT_NO_AUTO_ENABLE` | empty right now |
+| `EXT_NO_AUTO_ENABLE` | empty right now. Joydesk is not in it: that array is the accent-from-wallpaper opt-in, and Joydesk has its own `joydesk` memo (`joydesk_choice`, `switch_off_joydesk`) |
 
 `replace_appindicator` (`install_extensions`) removes AppIndicator Support, unasked,
 once Status Tray is on disk and the pack has it. A retune installs nothing, so it
@@ -481,6 +481,7 @@ after 30 s instead of interleaving.
 | Base theme | kayozxo/GNOME-macOS-Tahoe | `6dfcd9d941e5` (installed as `Tahoe-Dark`, adopted as `Aura-Glass`) |
 | Blur My Shell | aunetx/blur-my-shell | `66c7e7a282f6` (tag v78) + 5 patches |
 | Custom OSD | neuromorph/custom-osd | `334ac17e9348` + GNOME 50/51 patch |
+| Joydesk | DevWebeloper/joydesk | `JOYDESK_REF` in `lib/steps.sh`; its own `install.sh` runs per user |
 | Colloid / Reversal / MacTahoe icons | vinceliuice, yeyushengfan258, vinceliuice | `c9e702beb96f` / `2c8122287e3b` / `b85923bb87f5` |
 | Hatter icons | Mibea/Hatter | full SHA, shallow sparse fetch |
 | AOSP cursors | Tech-Tac/aosp-cursors | release 1.3.1 + sha256 |

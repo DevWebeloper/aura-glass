@@ -115,6 +115,7 @@ a restart.
 | Tray icon default effect (desaturation, brightness, contrast, tint) | `patch_status_tray_extension` in `lib/steps-extensions.sh`; per-app tuning is Status Tray's `icon-effect-overrides` |
 | Tray icons only the theme has (Solaar's battery level) | `patch_status_tray_icon_lookup` in `lib/steps-extensions.sh` |
 | Fonts | `lib/steps-fonts.sh`, `apply_font` |
+| Joydesk (game controller on the desktop and lock screen; GNOME 51 only, enabled only on a yes) | `lib/steps.sh` (`JOYDESK_*` pin, arrays), `install_joydesk`, `joydesk_choice`, `switch_off_joydesk`, `ext_unsupported_here` in `lib/steps-extensions.sh`, `bin/aura-glass-ext`. Memos `$C/joydesk`, `$C/joydesk-ref`. Asked by the text wizard, the GTK wizard (Extensions page) and the What's new window |
 | Extension catalogue | `lib/steps.sh` (arrays, `ext_description`), `bin/aura-glass-ext`, `lib/steps-extensions.sh` |
 | Tiling Assistant's drag-to-top and `tile-maximize` really maximize, so the titlebar button shows restore (`maximize-with-gap` reset unless a screen gap needs it) | `lib/steps-dconf.sh` (`apply_tiling_maximize`, from `apply_gsettings`) |
 | Blur This App (window menu) | `extensions/aura-glass-blur@aura-glass.local/extension.js` → `aura-glass-operation app-blur`. Shown or hidden by `--window-menu` (memo `window-menu`, set in the settings app's Per-app blur) |

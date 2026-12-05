@@ -341,7 +341,7 @@ RESET_MEMOS=(
     adaptive-profile adaptive-fullscreen-apps
     icon-pack icons cursor-pack cursor-size font
     update-check update-channel rounded-blur-choice
-    extension-pack extension-catalog osd osd-device-name osd-style bms-source
+    extension-pack extension-catalog joydesk osd osd-device-name osd-style bms-source
     blur-brightness window-blur-strength window-blur-brightness
     popup-blur-strength popup-blur-brightness lockscreen-blur-strength
     lockscreen-blur-brightness maximized-blur-strength maximized-blur-brightness

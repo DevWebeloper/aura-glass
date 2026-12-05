@@ -76,10 +76,13 @@ BEST_CATALOGUE = [
      "tier": "core"},
     {"uuid": "status-tray@keithvassallo.com",
      "tier": "recommended"},
+    {"uuid": "joydesk@devwebeloper.github.io", "tier": "recommended"},
     {"uuid": "restartto@tiagoporsch.github.io", "tier": "full"},
 ]
 BEST_EXTENSIONS = ["status-tray@keithvassallo.com",
+                   "joydesk@devwebeloper.github.io",
                    "restartto@tiagoporsch.github.io"]
+JOYDESK = "joydesk@devwebeloper.github.io"
 
 
 def answers(**kw):
@@ -197,6 +200,30 @@ CASES = [
     ("some extensions", answers(extensions=list(RECOMMENDED)), False,
      BASE + FROSTED + PACKS + ["--extensions", ",".join(RECOMMENDED)]),
 
+    # Joydesk's switch is a question only where it was offered (GNOME 51) and
+    # only while the pack has it, and then it is always an answer: off is
+    # --no-joydesk, which is what remembers the no.
+    ("joydesk offered, left off",
+     answers(extensions=RECOMMENDED + [JOYDESK], joydesk_offered=True), False,
+     BASE + FROSTED + PACKS
+     + ["--extensions", ",".join(RECOMMENDED + [JOYDESK]), "--no-joydesk"]),
+
+    ("joydesk offered, turned on",
+     answers(extensions=RECOMMENDED + [JOYDESK], joydesk_offered=True,
+             joydesk=True), False,
+     BASE + FROSTED + PACKS
+     + ["--extensions", ",".join(RECOMMENDED + [JOYDESK]), "--joydesk"]),
+
+    ("joydesk on, but the pack does not have it",
+     answers(extensions=list(RECOMMENDED), joydesk_offered=True,
+             joydesk=True), False,
+     BASE + FROSTED + PACKS + ["--extensions", ",".join(RECOMMENDED)]),
+
+    ("joydesk on, but not offered on this shell",
+     answers(extensions=RECOMMENDED + [JOYDESK], joydesk=True), False,
+     BASE + FROSTED + PACKS
+     + ["--extensions", ",".join(RECOMMENDED + [JOYDESK])]),
+
     # Every switch off is a minimal install said the long way round. install.sh
     # resolves an empty list to --no-extras rather than to a pack.
     ("no extensions", answers(extensions=[]), False,
@@ -298,6 +325,37 @@ def check_links():
 
 
 check_links()
+
+
+# ---- joydesk ----------------------------------------------------------------
+# The wizard holds the UUID and the one GNOME release Joydesk's metadata
+# supports; install.sh holds the same two facts (JOYDESK_UUID, and the `!= 51`
+# in install_joydesk and the text wizard). A change to one without the other is a
+# question the two front ends ask on different machines.
+def check_joydesk():
+    with open(os.path.join(ROOT, "lib", "steps.sh"), encoding="utf-8") as fh:
+        steps = fh.read()
+    found = re.search(r'^JOYDESK_UUID="([^"]+)"', steps, re.M)
+    if not found or found.group(1) != wiz.JOYDESK_UUID:
+        failures.append("joydesk: the wizard names %s, lib/steps.sh names %s"
+                        % (wiz.JOYDESK_UUID, found.group(1) if found else None))
+    with open(os.path.join(ROOT, "install.sh"), encoding="utf-8") as fh:
+        install = fh.read()
+    if '"$(gnome_major 2>/dev/null || echo 0)" = %d' % wiz.JOYDESK_GNOME \
+            not in install:
+        failures.append("joydesk: install.sh's text wizard no longer asks "
+                        "only on GNOME %d, the wizard's JOYDESK_GNOME"
+                        % wiz.JOYDESK_GNOME)
+    with open(os.path.join(ROOT, "lib", "steps-extensions.sh"),
+              encoding="utf-8") as fh:
+        ext = fh.read()
+    if '"${GNOME_MAJOR:-}" != %d' % wiz.JOYDESK_GNOME not in ext:
+        failures.append("joydesk: install_joydesk no longer skips outside "
+                        "GNOME %d, the wizard's JOYDESK_GNOME"
+                        % wiz.JOYDESK_GNOME)
+
+
+check_joydesk()
 
 
 # ---- accent colours ---------------------------------------------------------

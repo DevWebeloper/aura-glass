@@ -49,10 +49,11 @@ A memo a reset moved aside is named in `CLEARED_MEMOS` for the rest of the run. 
 | Flag | Default | Memo | Notes |
 |---|---|---|---|
 | `--recommended` / `--extras` | ✓ | `extension-pack` | 7 optional extensions (`EXT_EXTRA_RECOMMENDED`). The pack memo is written only when a flag or a wizard picked the pack; a run with none reads it back |
-| `--all-extras` | | `extension-pack` | all 9 (`EXT_EXTRA_ALL`) |
+| `--all-extras` | | `extension-pack` | all 8 (`EXT_EXTRA_ALL`) |
 | `--no-extras` / `--minimal` | | `extension-pack` (empty file) | foundation only |
 | `--extensions LIST` | | `extension-pack` | comma-separated UUIDs, each must be in `EXT_EXTRA_ALL`. Empty means minimal. A remembered UUID that is no longer in the catalogue is dropped, not fatal |
 | `--full` | | `extension-pack`, `osd` | all extras + icons + cursors + OSD |
+| `--joydesk` / `--no-joydesk` | unanswered | `joydesk` (`1\|0`) | Joydesk, a game controller on the desktop and lock screen. It is in the Recommended pack and installed with it on GNOME 51 only, but enabled only on a yes. `--no-joydesk` leaves it installed and switched off. The answer applies wherever Joydesk is installed, in the pack or not. A typed `--joydesk` enables it even over a switch-off; a remembered yes does not (it stays off if the user turned it off in GNOME's Extensions app). Not installed: the yes is only remembered. With neither flag a remembered answer is read back, and with none the extension is left as it is. `aura-glass-ext list` and the packs leave it out off GNOME 51. Written under `remembering()` by `enable_extensions`, and by `aura-glass-ext enable\|disable` |
 | `--osd` / `--no-osd` | on | `osd` (`0\|1`) | Custom OSD pill. A remembered `0` is what a flagless `--gui` update or `--force` reinstall reads back |
 | `--osd-device-name` / `--no-osd-device-name` | off | `osd-device-name` (`0\|1`) | Shows the speaker or screen name on the Custom OSD pill (`custom-osd/osd-all`, `label-all`) |
 | `--osd-style capsule\|tab` | `capsule` | `osd-style` | The Custom OSD popup's design: a thick bar at the popup's usual place, or a one-line tab that slides out of the top bar, in the accent colour unless `--osd-tint` picked another (`custom-osd/osd-style`, `custom-osd/tab-accent`, Blur My Shell `osd-window-*`). Needs the patched Custom OSD and Blur My Shell builds. |
@@ -317,7 +318,9 @@ by `save_glass_mode_memos`.
 | `update-available` | the version a check found: a release `vX.Y.Z`, a tag `vX.Y.Z+N`, or `branch@sha` on a test build | `aura-glass-update-check` |
 | `rounded-blur` | build stamp from an older release; read only by `uninstall.sh` | no longer written |
 | `rounded-blur-choice` | from an older release; no longer read | no longer written |
-| `extension-pack` | comma-separated UUIDs of the optional extensions chosen. Empty file = Minimal. Absent = the Recommended six | `install_extensions`; read in the resolution block |
+| `extension-pack` | comma-separated UUIDs of the optional extensions chosen. Empty file = Minimal. Absent = the Recommended seven | `install_extensions`; read in the resolution block |
+| `joydesk` | `1\|0`: whether to use Joydesk. Absent = no answer, so the extension keeps whatever state it has | `enable_extensions` (via `joydesk_choice`), `aura-glass-ext enable\|disable` |
+| `joydesk-ref` | the pinned commit Joydesk was last installed from, so an unchanged pin is not fetched again | `install_joydesk` |
 | `extension-catalog` | comma-separated UUIDs of `EXT_EXTRA_ALL` when the pack was chosen. A recommended extension missing from it joins a non-empty pack on an update. Absent = everything but `EXT_EXTRA_ADDED_LATER` | `install_extensions`; read in the resolution block |
 | `dconf-shipped` | `<ini>\t<section/key>\t<value>` lines: every value a preset has been loaded or merged at, appended, never rewritten. An update writes a preset key only when it is missing or still holds one of these, so a value the user set is kept. Seeded from the preset's git history on the first merge. Removed by uninstall | `merge_dconf_preset` (in `load_dconf`) |
 | `kept-extensions` | one UUID per line: retired extensions the user chose to keep when asked. Not asked again | `disable_retired_extensions` |
@@ -334,7 +337,7 @@ by `save_glass_mode_memos`.
 | `gdm-gresource` | `sha256sum` line for the gresource `install_gdm` wrote. A mismatch makes `aura-glass-gdm-sync` warn that a package update reverted the login theme (KI-30) | `record_gdm_gresource`; read by `aura-glass-gdm-sync` |
 | `accent-from-wallpaper` | opt-in marker for the (currently uncatalogued) auto-accent extension | `bin/aura-glass-ext` writes it; `lib/steps-extensions.sh` reads it |
 | `preview-active`, `preview-backup/` | live preview marker and journal (sheets, BMS dump, memos, session id) | `aura-glass-preview` |
-| `whats-new-seen` | `WHATS_NEW_ID` (`0.5.0`) of the last What's new list the settings app opened by itself. UI state, not a memo: no `remembering()`, nothing in `install.sh` reads it. Removed by uninstall | `WhatsNewWindow` close in `gui/aura_glass_settings.py`; read by `Application.do_activate` |
+| `whats-new-seen` | `WHATS_NEW_ID` (`0.4.5`) of the last What's new list the settings app opened by itself. UI state, not a memo: no `remembering()`, nothing in `install.sh` reads it. Removed by uninstall | `WhatsNewWindow` close in `gui/aura_glass_settings.py`; read by `Application.do_activate` |
 | `uninstalled` | written by `uninstall.sh`, removed by the next install | |
 | `last-install/` | `events` (JSON lines), `log` (the terminal's output), `window` (the progress window's pid), `window-layout` (its `WINDOW_LAYOUT`) for the last full install that had a progress window. Replaced each such run; a dry run uses a temp dir instead. Removed by uninstall | `progress_begin` (`lib/progress.sh`); read by the progress window |
 | `shell-*.css`, `gtk4-*.css`, `gtk3-*.css` | installed, rewritten copies spliced by `aura-glass-apply` | `install_css` |
@@ -381,6 +384,7 @@ cursor-size and font keys (what `original` / `system` restore).
                                              patched full-size-buffers (--smooth-animations),
                                              patched applications/maximized-static-blur (--maximized-blur)
 /org/gnome/shell/extensions/custom-osd/
+/org/gnome/shell/extensions/joydesk/   (Joydesk's own; reset on uninstall)
 /org/gnome/shell/extensions/{vitals,hotedge,status-tray}/   (extras.ini)
 ```
 
