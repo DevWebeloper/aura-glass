@@ -296,12 +296,6 @@ BLUR_BRIGHTNESS_MARKS = [
 
 BLUR_BRIGHTNESS_SNAP = 4
 
-# --grain is 0-1 in install.sh (the noise value in Blur My Shell's pipelines),
-# shown here as a percentage in whole steps. Zero is the shipped default, so the
-# bar's one mark is where it comes back to.
-GRAIN_MARKS = [(0, "off")]
-GRAIN_SNAP = 0
-
 # The adaptive profiles `aura-glass-adaptive profile` takes, in the words the
 # top bar menu uses (_profileLabels in the helper extension.js).
 ADAPTIVE_PROFILES = [
@@ -696,8 +690,7 @@ SEARCH_INDEX = {
              "search", "colour", "color", "maximized",
              "transparency", "popup blur", "window blur", "scope",
              "notification", "notifications", "banner", "brightness",
-             "top bar", "panel", "height", "lock screen", "advanced",
-             "grain", "film grain", "noise"],
+             "top bar", "panel", "height", "lock screen", "advanced"],
     "animations": ["animation", "speed", "fast", "slow", "smooth", "motion",
                    "minimize", "maximize", "open", "close"],
     "appearance": ["accent", "colour", "color", "font", "icon", "cursor",
@@ -5103,16 +5096,6 @@ class WhatsNewWindow(Adw.Window):
         self._game.set_sensitive(game_row.get_sensitive())
         group.add(self._game)
 
-        # No value is set here: there is no recommended amount of grain, so
-        # this only takes the person to the slider.
-        grain = Adw.ActionRow(
-            title="Film grain",
-            subtitle="Fine noise on the top bar, overview and lock screen")
-        adjust = Gtk.Button(label="Adjust…", valign=Gtk.Align.CENTER)
-        adjust.connect("clicked", self._on_adjust_grain)
-        grain.add_suffix(adjust)
-        group.add(grain)
-
         if os.path.exists(CHRISTMAS_WALLPAPER):
             wallpaper = Adw.ActionRow(
                 title="Christmas wallpaper",
@@ -5153,10 +5136,6 @@ class WhatsNewWindow(Adw.Window):
     def _on_auto_close(self, _window):
         mark_whats_new_seen()
         return False
-
-    def _on_adjust_grain(self, _button):
-        self.close()
-        self._window._sidebar.select_row(self._window._sidebar_rows["glass"])
 
     def _on_choose_wallpaper(self, _button):
         # Choosing a wallpaper stays the user's call (lib/steps-assets.sh), so
@@ -7079,16 +7058,6 @@ class Window(Adw.ApplicationWindow):
         self._glass_brightness_scale = brightness
         glass.add(self._slider_row(
             "Brightness", "Lower is darker", brightness))
-
-        grain = self._percent_scale(
-            0, 100, GRAIN_MARKS, 10, GRAIN_SNAP, self._applied.grain, step=1)
-        grain.connect("value-changed", self._on_percent_changed)
-        self._grain_scale = grain
-        # Named, because only their pipelines carry a noise effect for
-        # apply_grain to set: windows, popups and the dock have none.
-        glass.add(self._slider_row(
-            "Film grain", "Fine noise on the top bar, overview and lock screen",
-            grain))
 
         # Opaque windows are stored as a flat "0" and show as 100%: the bar's
         # top is what that looks like, and _current keeps the "0" until the
@@ -9712,7 +9681,10 @@ class Window(Adw.ApplicationWindow):
                 self._strength_scales[s.glass_mode].get_value()))
             s.blur_brightness = int(round(
                 self._glass_brightness_scale.get_value()))
-            s.grain = int(round(self._grain_scale.get_value()))
+            # No slider: the user asked for it out of the settings app. The
+            # memo is still carried, so a saved look or an install.sh --grain
+            # keeps working and nothing here sends a grain flag on its own.
+            s.grain = self._applied.grain
             s.surface_strength = {
                 sid: self._surface_value(sid, "strength")
                 for sid, _t, _s in BLUR_SURFACES}
@@ -10000,7 +9972,6 @@ class Window(Adw.ApplicationWindow):
             else level_to_percent(frosted["transparency"]))
         self._popup_row.set_active(frosted["popup_blur"])
         self._glass_brightness_scale.set_value(frosted["blur_brightness"])
-        self._grain_scale.set_value(self._applied.grain)
 
 
         performance = self._applied.modes["performance"]
