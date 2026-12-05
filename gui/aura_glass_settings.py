@@ -664,6 +664,8 @@ NAV_SECTIONS = [
      "_build_animations_page", "Appearance"),
     ("appearance", "Appearance", "applications-graphics-symbolic",
      "_build_appearance_page", "Appearance"),
+    ("game", "Game mode", "input-gaming-symbolic", "_build_game_mode_page",
+     "Appearance"),
     ("radius", "Corner rounding", "circle-outline-thick-symbolic",
      "_build_radius_page", "Appearance"),
     ("apps", "Per-app blur", "view-list-symbolic", "_build_apps_page",
@@ -702,10 +704,11 @@ SEARCH_INDEX = {
                   "mactahoe", "aosp", "traffic lights", "button style",
                   "close button", "tray", "indicator", "top bar icon",
                   "quick settings", "quick settings size", "compact",
-                  "game mode", "gamescope", "gamepad", "game sound",
                   "volume", "device name", "speaker", "osd", "popup design",
                   "capsule", "tab", "save", "load", "export", "import",
                   "undo", "look", "backup"],
+    "game": ["gamescope", "gamepad", "game sound", "steam", "joydesk",
+             "controller", "paused apps"],
     "radius": ["corner", "rounding", "square", "rounded", "pill"],
     "apps": ["allow", "block", "per-app", "whitelist", "blacklist",
              "patterns", "wildcard", "window class",
@@ -738,7 +741,6 @@ SEARCH_TABS = {
                  "button style", "close button", "tray", "indicator",
                  "top bar icon", "quick settings", "quick settings size",
                  "compact"],
-        "game": ["game mode", "gamescope", "gamepad", "game sound"],
     },
     "apps": {
         "apps": ["allow", "block", "per-app", "whitelist", "blacklist",
@@ -818,12 +820,12 @@ FLAG_LABELS = {
     "--no-window-menu": ("apps", "Blur This App in the window menu"),
     "--top-bar-icon": ("appearance", "Aura Glass icon in the top bar"),
     "--no-top-bar-icon": ("appearance", "Aura Glass icon in the top bar"),
-    "--game-mode-button": ("appearance", "Game mode button"),
-    "--no-game-mode-button": ("appearance", "Game mode button"),
-    "--game-mode-game-sound": ("appearance", "Hear the game on GNOME"),
-    "--no-game-mode-game-sound": ("appearance", "Hear the game on GNOME"),
-    "--game-mode-desktop-sound": ("appearance", "Hear GNOME apps in game mode"),
-    "--no-game-mode-desktop-sound": ("appearance", "Hear GNOME apps in game mode"),
+    "--game-mode-button": ("game", "Enable game mode"),
+    "--no-game-mode-button": ("game", "Enable game mode"),
+    "--game-mode-game-sound": ("game", "Hear the game on GNOME"),
+    "--no-game-mode-game-sound": ("game", "Hear the game on GNOME"),
+    "--game-mode-desktop-sound": ("game", "Hear GNOME apps in game mode"),
+    "--no-game-mode-desktop-sound": ("game", "Hear GNOME apps in game mode"),
 }
 
 # Each surface's own blur amount and brightness, in the Advanced group's words.
@@ -1400,6 +1402,18 @@ def game_mode_sound_on(key):
             return any(line.strip() == key + "=on" for line in fh)
     except OSError:
         return False
+
+
+def paused_app_name(unit):
+    """A plain name for a unit the add-on's `freezer list` prints:
+    app-gnome-com.discordapp.Discord-7879.scope -> Discord."""
+    name = unit.replace("\\x2d", "-")
+    name = re.sub(r"\.(scope|service)$", "", name)
+    name = re.sub(r"^app-(gnome-|flatpak-)?", "", name)
+    name = re.sub(r"-\d+$", "", name)
+    name = re.sub(r"@.*$", "", name)
+    name = name.rsplit(".", 1)[-1]
+    return name[:1].upper() + name[1:]
 
 
 def gdm_present():
@@ -5168,9 +5182,9 @@ class WhatsNewWindow(Adw.Window):
                       "gamescope session. Shows after your next login"
                       if ready else GAME_MODE_SUBTITLES[window._game_mode_state]),
             active=game_row.get_active())
-        # The main row's own gating, so this one can never turn on what that
-        # one would not.
-        self._game.set_sensitive(game_row.get_sensitive())
+        # The main page's own rule (_on_game_mode_toggled): never turned on
+        # where the machine cannot run it, always turnable off once on.
+        self._game.set_sensitive(ready or window._applied.game_mode_button)
         group.add(self._game)
 
         # Only when the pack put it on this machine (GNOME 51 and a pack that
@@ -6309,16 +6323,19 @@ class Window(Adw.ApplicationWindow):
              packs_page),
             ("bars", "Titlebar & top bar",
              "preferences-desktop-display-symbolic", page),
-            ("game", "Game mode", "input-gaming-symbolic",
-             self._build_game_mode_tab()),
         ])
 
-    def _build_game_mode_tab(self):
-        """Always there. Its Enable switch is the Game mode button
-        (--game-mode-button). Turning it on checks the machine again, and
-        the checklist says what is missing; the sound rows stay dimmed until
-        it is on and the add-on they set is installed."""
+    def _build_game_mode_page(self):
+        """Its Enable switch is the Game mode button (--game-mode-button).
+        Turning it on checks the machine again, and the checklist says what
+        is missing. Everything else here is either one of the add-on's two
+        sound choices, which go through Apply like the switch, or a button
+        that only opens or asks something that already exists: the Helper's
+        own switch question (AskGameMode), the add-on's `freezer list`, and
+        Joydesk's own settings window. The add-on's groups show only where
+        its launcher is installed."""
         page = Adw.PreferencesPage()
+        addon = os.path.exists(GAME_MODE_ADDON_LAUNCHER)
 
         enable = Adw.PreferencesGroup(
             title="Game mode",
@@ -6335,21 +6352,38 @@ class Window(Adw.ApplicationWindow):
         self._game_mode_button_row.connect("notify::active", self._on_changed,
                                            "game_mode_button")
         enable.add(self._game_mode_button_row)
+        # The same question the Quick Settings button asks, from the Helper,
+        # so the switch itself stays in one place. Live only once game mode
+        # is applied on, since that is when the Helper offers it.
+        self._game_mode_now_row = Adw.ActionRow(
+            title="Switch to game mode now",
+            subtitle="Asks first, the same as the Quick Settings button")
+        now = Gtk.Button(label="Switch…", valign=Gtk.Align.CENTER)
+        now.connect("clicked", self._on_game_mode_now)
+        self._game_mode_now_row.add_suffix(now)
+        enable.add(self._game_mode_now_row)
         page.add(enable)
 
-        needs = Adw.PreferencesGroup(title="What it needs")
+        recheck = Gtk.Button(label="Check again", valign=Gtk.Align.CENTER)
+        recheck.add_css_class("flat")
+        recheck.connect("clicked", lambda _b: self._recheck_game_mode())
+        needs = Adw.PreferencesGroup(title="What it needs",
+                                     header_suffix=recheck)
         self._game_mode_check_rows = []
-        for _ in game_mode_checks():
+        for _title, _ok, required, _text in game_mode_checks():
             icon = Gtk.Image()
             row = Adw.ActionRow()
             row.add_prefix(icon)
+            # The add-on line is for this machine's add-on only.
+            row.set_visible(required or addon)
             needs.add(row)
             self._game_mode_check_rows.append((row, icon))
         page.add(needs)
 
         # They set the separate game mode add-on's two sound choices, which
         # live in its own file (game_mode_sound_file).
-        self._game_sound_group = Adw.PreferencesGroup(title="Sound")
+        self._game_sound_group = Adw.PreferencesGroup(
+            title="Sound", visible=addon)
         for attr, title, subtitle in (
                 ("_game_sound_row", "Hear the game on GNOME",
                  "The game keeps running; Steam gets no controller input "
@@ -6367,8 +6401,45 @@ class Window(Adw.ApplicationWindow):
                                         "gnome_sound_in_game")
         page.add(self._game_sound_group)
 
+        paused = Adw.PreferencesGroup(
+            title="Your apps",
+            description="While you play, open apps are paused and come back "
+                        "where you left them.",
+            visible=addon)
+        self._game_mode_paused_row = Adw.ActionRow(
+            title="Which apps pause",
+            subtitle="A list of what would pause right now. Nothing pauses")
+        show = Gtk.Button(label="Show", valign=Gtk.Align.CENTER)
+        show.connect("clicked", self._on_show_paused_apps)
+        self._game_mode_paused_row.add_suffix(show)
+        paused.add(self._game_mode_paused_row)
+        page.add(paused)
+
+        # Joydesk has its own settings window; it opens rather than its keys
+        # being copied here. Turning it on or off stays on the Extensions
+        # page.
+        joydesk = Adw.PreferencesGroup(
+            title="Controller on the desktop",
+            visible=any(os.path.isdir(os.path.join(d, JOYDESK_UUID))
+                        for d in (os.path.join(GLib.get_user_data_dir(),
+                                               "gnome-shell", "extensions"),
+                                  "/usr/share/gnome-shell/extensions")))
+        joy_row = Adw.ActionRow(
+            title="Joydesk",
+            subtitle="Pointer speed, buttons, the on-screen keyboard and "
+                     "pausing during games")
+        joy = Gtk.Button(label="Settings…", valign=Gtk.Align.CENTER)
+        joy.connect("clicked", self._on_joydesk_settings)
+        joy_row.add_suffix(joy)
+        joydesk.add(joy_row)
+        page.add(joydesk)
+
         self._update_game_mode_tab()
         return page
+
+    def _recheck_game_mode(self):
+        self._game_mode_state = game_mode_state()
+        self._update_game_mode_tab()
 
     def _on_game_mode_toggled(self, row, _pspec):
         self._game_mode_state = game_mode_state()
@@ -6395,11 +6466,73 @@ class Window(Adw.ApplicationWindow):
                 icon.remove_css_class(css)
             icon.add_css_class("success" if ok
                                else "error" if required else "warning")
-        addon = os.path.exists(GAME_MODE_ADDON_LAUNCHER)
-        self._game_sound_group.set_description(
-            None if addon else "Needs the sound add-on (see What it needs)")
         for row in (self._game_sound_row, self._desktop_sound_row):
-            row.set_sensitive(on and addon)
+            row.set_sensitive(on)
+        self._game_mode_now_row.set_sensitive(
+            self._applied.game_mode_button and self._game_mode_state == "ready")
+
+    def _on_game_mode_now(self, _button):
+        bridge = self._shell_bridge
+        if not bridge.available:
+            self._toasts.add_toast(Adw.Toast(
+                title="Needs the Aura Glass Helper extension turned on"))
+            return
+
+        def done(proxy, result, _data):
+            try:
+                (shown,) = proxy.call_finish(result).unpack()
+            except GLib.Error:
+                shown = False
+            if not shown:
+                self._toasts.add_toast(Adw.Toast(
+                    title="Game mode is not ready yet. Apply, then try again"))
+
+        bridge._proxy.call("AskGameMode", None, Gio.DBusCallFlags.NONE, 2000,
+                           None, done, None)
+
+    def _on_show_paused_apps(self, button):
+        # `list` only: it reads, and pauses nothing.
+        freezer = os.path.join(os.path.dirname(GAME_MODE_ADDON_LAUNCHER),
+                               "freezer")
+        try:
+            proc = Gio.Subprocess.new(
+                [freezer, "list"],
+                Gio.SubprocessFlags.STDOUT_PIPE
+                | Gio.SubprocessFlags.STDERR_MERGE)
+        except GLib.Error as exc:
+            self._toasts.add_toast(Adw.Toast(title=exc.message))
+            return
+        button.set_sensitive(False)
+
+        def done(proc, result, _data):
+            button.set_sensitive(True)
+            try:
+                _ok, out, _err = proc.communicate_utf8_finish(result)
+            except GLib.Error as exc:
+                self._toasts.add_toast(Adw.Toast(title=exc.message))
+                return
+            apps = []
+            for line in (out or "").splitlines():
+                parts = line.split()
+                if len(parts) >= 4 and parts[0] == "FREEZE":
+                    apps.append("%s  (%s MB)" % (paused_app_name(parts[3]),
+                                                 parts[1]))
+            dialog = AlertWindow(
+                heading="These would pause",
+                body="\n".join(sorted(set(apps))) or "Nothing right now")
+            dialog.add_response("close", "Close")
+            dialog.set_default_response("close")
+            dialog.set_close_response("close")
+            open_over(dialog, self)
+
+        proc.communicate_utf8_async(None, None, done, None)
+
+    def _on_joydesk_settings(self, _button):
+        try:
+            Gio.Subprocess.new(["gnome-extensions", "prefs", JOYDESK_UUID],
+                               Gio.SubprocessFlags.NONE)
+        except GLib.Error as exc:
+            self._toasts.add_toast(Adw.Toast(title=exc.message))
 
     def _build_your_look_group(self):
         """Save, Load and Undo, the whole look in one file.
@@ -10240,6 +10373,7 @@ class Window(Adw.ApplicationWindow):
         self._game_mode_button_row.set_active(self._applied.game_mode_button)
         self._game_sound_row.set_active(self._applied.game_sound_on_gnome)
         self._desktop_sound_row.set_active(self._applied.gnome_sound_in_game)
+        self._update_game_mode_tab()
         self._maximized_panel_scales["panel"].set_value(
             self._applied.maximized_panel_brightness)
         self._smooth_animations_row.set_active(self._applied.smooth_animations)
