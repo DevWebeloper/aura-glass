@@ -63,6 +63,8 @@ A memo a reset moved aside is named in `CLEARED_MEMOS` for the rest of the run. 
 | `--window-menu` / `--no-window-menu` | on | `window-menu` | "Blur This App" (the helper reads the memo live) |
 | `--top-bar-icon` / `--no-top-bar-icon` | on | `top-bar-icon` (`0\|1`, written only when a flag chose it; missing means shown) | The Aura Glass icon in the top bar (the helper reads the memo live). Hidden, its menu is gone, so the adaptive profile switches through `aura-glass-adaptive profile`. Quick apply |
 | `--game-mode-button` / `--no-game-mode-button` | on where gamescope and its session are installed | `game-mode-button` (`0\|1`, written only when a flag chose it; missing means on) | A gamepad button in Quick Settings. Clicking it opens the Helper's confirm dialog (Cancel, Log Out and Switch; no timer); on Log Out and Switch, an executable `~/.local/bin/switch-to-gamescope` is run with `GAME_MODE_CONFIRMED=1` in its environment (so a script that asks for itself can skip that). A script that has the token `aura-glass-game-mode-choice` in it gets one question instead of the confirm, with a picture of a pad and its View + Menu shortcut: Keep GNOME Open (default), Close GNOME or Cancel, or while its state file `$XDG_RUNTIME_DIR/game-mode-keep-apps/state` says `running`, Back to the Game (default), End Game Mode or Cancel. The answer goes to the script as `GAME_MODE_CHOICE=keep\|close\|back\|end`, and the same dialog opens over D-Bus (`AskGameMode`) for such a script's controller shortcut. Without one, the Helper saves the gamescope session as the login session (AccountsService) and logs out without a second question; if an app blocks the log-out and the user cancels there, the earlier login session is put back. Coming back to GNOME without such a script means picking GNOME on the login screen. With GDM automatic login and no such command the button isn't shown, and neither is it without gamescope on `PATH` and a `gamescope*.desktop` in `wayland-sessions`. The memo is read live; the Helper change itself needs a full install and a new login before the button can appear. Quick apply |
+| `--game-mode-game-sound` / `--no-game-mode-game-sound` | unset (file left as it is) | `game-sound-on-gnome=on\|off` in `~/.config/game-mode-keep-apps/sound` (§5); no memo | Hear the game while GNOME is on screen. Only with the separate game mode add-on installed (`/usr/local/lib/game-mode-keep-apps/launcher`); without it the step is skipped and nothing is written. Missing file or line means off |
+| `--game-mode-desktop-sound` / `--no-game-mode-desktop-sound` | unset (file left as it is) | `gnome-sound-in-game=on\|off`, same file and rules | Hear GNOME apps in game mode. The other key is kept; the file is replaced atomically |
 | `--update-check` / `--no-update-check` | on | `update-check` | daily timer |
 | `--update-channel release\|latest` | `release` | `update-channel` | what the check follows on `main`: tags, or commits (a new release is still announced) |
 | `--panel-blur-fix` / `--no-panel-blur-fix` | | none | retired: accepted and ignored. The rebuild service is removed on every run (`remove_panel_blur_unit`), with its `panel-blur-fix` memo |
@@ -146,6 +148,7 @@ A memo a reset moved aside is named in `CLEARED_MEMOS` for the rest of the run. 
 | `icons` | `install_icons` if a pack was typed, then `apply_icon_theme`, `install_icon_sync` and the login-screen sync. An `--accent` edit adds it for a pack that follows the accent |
 | `radius` | `apply_radius_dconf`, beside `css` |
 | `popup-blur` | `apply_popup_blur`, beside `css` |
+| `game-mode-sound` | `apply_game_mode_sound` (the add-on's sound file; skipped without the add-on) |
 
 These are ignored by the classifier: `--settings-only --incremental --plan-json --yes -y --dry-run -n`.
 Any other flag makes the action `full`, and so does `--glass-mode`, which moves every
@@ -432,6 +435,7 @@ that subtree is written.
 | `~/.local/bin/` | the commands in [STRUCTURE.md](STRUCTURE.md) §1 |
 | `~/.local/share/aura-glass/` | GUI copy, the three Python workers |
 | `~/.config/systemd/user/` | the units |
+| `~/.config/game-mode-keep-apps/sound` | the game mode add-on's two sound lines (`game-sound-on-gnome`, `gnome-sound-in-game`). Written by `apply_game_mode_sound` only when the add-on is installed. It is the stored choice itself, read by the add-on and written by its own window too, so `uninstall.sh` leaves it alone |
 | `~/.config/systemd/user/org.gnome.Shell@.service.d/aura-glass-login-veil.conf` | the login veil's drop-in: `ExecStartPre` rebuilds it, `ExecStartPost --started` clears `pending` on a stock login |
 | `~/.cache/aura-glass/login-veil/` | `env` (this login's overlays), `layout.js` (the patched copy), `pending` (the last overlaid shell never finished starting) |
 | `~/.local/bin/aura-glass-login-veil` | the login veil's rebuild script |

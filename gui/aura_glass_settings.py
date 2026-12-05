@@ -702,7 +702,7 @@ SEARCH_INDEX = {
                   "mactahoe", "aosp", "traffic lights", "button style",
                   "close button", "tray", "indicator", "top bar icon",
                   "quick settings", "quick settings size", "compact",
-                  "game mode", "gamescope", "gamepad",
+                  "game mode", "gamescope", "gamepad", "game sound",
                   "volume", "device name", "speaker", "osd", "popup design",
                   "capsule", "tab", "save", "load", "export", "import",
                   "undo", "look", "backup"],
@@ -737,7 +737,8 @@ SEARCH_TABS = {
         "bars": ["titlebar", "window buttons", "traffic lights",
                  "button style", "close button", "tray", "indicator",
                  "top bar icon", "quick settings", "quick settings size",
-                 "compact", "game mode", "gamescope", "gamepad"],
+                 "compact", "game mode", "gamescope", "gamepad",
+                 "game sound"],
     },
     "apps": {
         "apps": ["allow", "block", "per-app", "whitelist", "blacklist",
@@ -819,6 +820,10 @@ FLAG_LABELS = {
     "--no-top-bar-icon": ("appearance", "Aura Glass icon in the top bar"),
     "--game-mode-button": ("appearance", "Game mode button"),
     "--no-game-mode-button": ("appearance", "Game mode button"),
+    "--game-mode-game-sound": ("appearance", "Hear the game on GNOME"),
+    "--no-game-mode-game-sound": ("appearance", "Hear the game on GNOME"),
+    "--game-mode-desktop-sound": ("appearance", "Hear GNOME apps in game mode"),
+    "--no-game-mode-desktop-sound": ("appearance", "Hear GNOME apps in game mode"),
 }
 
 # Each surface's own blur amount and brightness, in the Advanced group's words.
@@ -842,6 +847,7 @@ PLAN_ACTIONS = {
     "maximized-blur": "the maximized window blur",
     "top-bar-icon": "the top bar icon",
     "game-mode-button": "the game mode button",
+    "game-mode-sound": "the game mode sound",
     "fullscreen-blur": "the fullscreen window blur",
     "osd-device-name": "the device name",
     "osd-style": "the volume and brightness popup",
@@ -1337,6 +1343,28 @@ def game_mode_state():
                      re.I | re.M):
             return "autologin"
     return "ready"
+
+
+# The separate game mode add-on ("game mode keeps my apps") reads its two sound
+# choices from this file, one `key=on|off` line each, and its own window writes
+# it too. install.sh's apply_game_mode_sound is the only writer here: this
+# window only reads it, and shows its two rows only where the add-on is
+# installed (the same launcher that function looks for).
+GAME_MODE_ADDON_LAUNCHER = "/usr/local/lib/game-mode-keep-apps/launcher"
+
+
+def game_mode_sound_file():
+    return os.path.join(GLib.get_user_config_dir(), "game-mode-keep-apps",
+                        "sound")
+
+
+def game_mode_sound_on(key):
+    """One of the add-on's sound lines; a missing file or line is off."""
+    try:
+        with open(game_mode_sound_file(), encoding="utf-8") as fh:
+            return any(line.strip() == key + "=on" for line in fh)
+    except OSError:
+        return False
 
 
 def gdm_present():
@@ -3407,6 +3435,10 @@ class Settings:
         memo = read_memo("game-mode-button")
         self.game_mode_button = (memo != "0" if memo
                                  else game_mode_state() == "ready")
+        # Off unless the add-on's sound file says on, as the add-on reads it.
+        # There is no memo behind these: the file is the stored choice.
+        self.game_sound_on_gnome = game_mode_sound_on("game-sound-on-gnome")
+        self.gnome_sound_in_game = game_mode_sound_on("gnome-sound-in-game")
         # Top-level, and out of bounds is the shipped 40, as
         # resolve_maximized_panel_brightness has it.
         try:
@@ -3654,6 +3686,12 @@ class Settings:
         if self.game_mode_button != other.game_mode_button:
             args.append("--game-mode-button" if self.game_mode_button
                         else "--no-game-mode-button")
+        if self.game_sound_on_gnome != other.game_sound_on_gnome:
+            args.append("--game-mode-game-sound" if self.game_sound_on_gnome
+                        else "--no-game-mode-game-sound")
+        if self.gnome_sound_in_game != other.gnome_sound_in_game:
+            args.append("--game-mode-desktop-sound" if self.gnome_sound_in_game
+                        else "--no-game-mode-desktop-sound")
         if self.maximized_panel_brightness != other.maximized_panel_brightness:
             args += ["--maximized-panel-brightness",
                      str(self.maximized_panel_brightness)]
@@ -6235,6 +6273,24 @@ class Window(Adw.ApplicationWindow):
         self._game_mode_button_row.connect("notify::active", self._on_changed,
                                            "game_mode_button")
         top_bar.add(self._game_mode_button_row)
+        # Only where the separate game mode add-on is installed: they set its
+        # two sound choices, which live in its own file.
+        for attr, title, subtitle in (
+                ("_game_sound_row", "Hear the game on GNOME",
+                 "The game keeps running; Steam gets no controller input "
+                 "while GNOME is on screen"),
+                ("_desktop_sound_row", "Hear GNOME apps in game mode",
+                 "Apps playing sound when you switch keep running")):
+            row = Adw.SwitchRow(title=title, subtitle=subtitle)
+            row.set_visible(os.path.exists(GAME_MODE_ADDON_LAUNCHER))
+            setattr(self, attr, row)
+            top_bar.add(row)
+        self._game_sound_row.set_active(self._applied.game_sound_on_gnome)
+        self._desktop_sound_row.set_active(self._applied.gnome_sound_in_game)
+        self._game_sound_row.connect("notify::active", self._on_changed,
+                                     "game_sound_on_gnome")
+        self._desktop_sound_row.connect("notify::active", self._on_changed,
+                                        "gnome_sound_in_game")
         self._quick_settings_size_row = self._combo(
             "Quick Settings size", "", QUICK_SETTINGS_SIZES,
             self._applied.quick_settings_size, "quick_settings_size")
@@ -9787,6 +9843,8 @@ class Window(Adw.ApplicationWindow):
         s.window_menu = self._window_menu_row.get_active()
         s.top_bar_icon = self._top_bar_icon_row.get_active()
         s.game_mode_button = self._game_mode_button_row.get_active()
+        s.game_sound_on_gnome = self._game_sound_row.get_active()
+        s.gnome_sound_in_game = self._desktop_sound_row.get_active()
         s.maximized_panel_brightness = int(round(
             self._maximized_panel_scales["panel"].get_value()))
         s.smooth_animations = self._smooth_animations_row.get_active()
@@ -10084,6 +10142,8 @@ class Window(Adw.ApplicationWindow):
         self._window_menu_row.set_active(self._applied.window_menu)
         self._top_bar_icon_row.set_active(self._applied.top_bar_icon)
         self._game_mode_button_row.set_active(self._applied.game_mode_button)
+        self._game_sound_row.set_active(self._applied.game_sound_on_gnome)
+        self._desktop_sound_row.set_active(self._applied.gnome_sound_in_game)
         self._maximized_panel_scales["panel"].set_value(
             self._applied.maximized_panel_brightness)
         self._smooth_animations_row.set_active(self._applied.smooth_animations)

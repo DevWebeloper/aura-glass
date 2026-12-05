@@ -187,6 +187,8 @@ WANT_GUI=1
 WANT_WINDOW_MENU=1
 TOP_BAR_ICON=""        # empty = remembered choice, then shown
 GAME_MODE_BUTTON=""    # empty = remembered choice, then on
+GAME_MODE_GAME_SOUND=""     # empty = leave the add-on's sound file as it is
+GAME_MODE_DESKTOP_SOUND=""  # empty = leave the add-on's sound file as it is
 WANT_UPDATE_CHECK=1
 UPDATE_CHECK_EXPLICIT=""
 UPDATE_CHANNEL=""
@@ -445,6 +447,14 @@ ${C_BLD}aura-glass${C_OFF} — a fluid frosted-glass desktop for GNOME 48-51
                       show it
     --no-game-mode-button
                       leave the button out
+    --game-mode-game-sound / --no-game-mode-game-sound
+                      whether the game is heard while GNOME is on screen
+                      (game-sound-on-gnome in the game mode add-on's sound
+                      file). Needs the add-on installed; unset leaves the
+                      file as it is
+    --game-mode-desktop-sound / --no-game-mode-desktop-sound
+                      whether GNOME apps are heard in game mode
+                      (gnome-sound-in-game, same file and same rules)
     --no-update-check skip the daily check for a newer release. The check asks
                       the git remote for its tags and notifies once per release;
                       it never installs anything on its own
@@ -663,6 +673,10 @@ parse_flags() {
         --no-top-bar-icon) TOP_BAR_ICON=0; EXPLICIT_FLAGS=1; shift ;;
         --game-mode-button)    GAME_MODE_BUTTON=1; EXPLICIT_FLAGS=1; shift ;;
         --no-game-mode-button) GAME_MODE_BUTTON=0; EXPLICIT_FLAGS=1; shift ;;
+        --game-mode-game-sound)       GAME_MODE_GAME_SOUND=on; EXPLICIT_FLAGS=1; shift ;;
+        --no-game-mode-game-sound)    GAME_MODE_GAME_SOUND=off; EXPLICIT_FLAGS=1; shift ;;
+        --game-mode-desktop-sound)    GAME_MODE_DESKTOP_SOUND=on; EXPLICIT_FLAGS=1; shift ;;
+        --no-game-mode-desktop-sound) GAME_MODE_DESKTOP_SOUND=off; EXPLICIT_FLAGS=1; shift ;;
         --update-check)  WANT_UPDATE_CHECK=1; UPDATE_CHECK_EXPLICIT=1; EXPLICIT_FLAGS=1; shift ;;
         --no-update-check) WANT_UPDATE_CHECK=0; UPDATE_CHECK_EXPLICIT=1; EXPLICIT_FLAGS=1; shift ;;
         --update-channel)

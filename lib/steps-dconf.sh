@@ -326,6 +326,7 @@ load_dconf() {
     apply_animation_speed
     apply_top_bar_icon
     apply_game_mode_button
+    apply_game_mode_sound
     apply_radius_dconf
     apply_glass_style
     apply_osd_device_name
@@ -1044,6 +1045,41 @@ apply_game_mode_button() {
     else
         ok "the game mode button is off (remembered for later runs)"
     fi
+}
+
+# --game-mode-game-sound / --game-mode-desktop-sound (and their --no- forms):
+# the two sound choices of the separate "game mode keeps my apps" add-on, one
+# line each in its sound file: game-sound-on-gnome (hear the game while GNOME is
+# on screen) and gnome-sound-in-game (hear GNOME apps in game mode). This file
+# IS the stored choice, so there is no memo in $CONF_DIR: the add-on reads it
+# from its own config directory and its own window writes the same file, and
+# writing it here, not a copy of it, is what keeps the two in agreement.
+# Missing file or line means off, as the add-on reads it. The other key is kept
+# and the file is replaced atomically (temp + mv in the same directory) because
+# the add-on may read it at any moment. Nothing is written when the add-on is
+# not installed, and the file is not uninstall.sh's to remove: it belongs to
+# the add-on. Skipped by remembering() like every other stored choice.
+GAME_MODE_ADDON_LAUNCHER="/usr/local/lib/game-mode-keep-apps/launcher"
+apply_game_mode_sound() {
+    [ -n "${GAME_MODE_GAME_SOUND:-}${GAME_MODE_DESKTOP_SOUND:-}" ] || return 0
+    if [ ! -e "$GAME_MODE_ADDON_LAUNCHER" ]; then
+        skip "game mode sound: the game mode add-on is not installed, so there is nothing to set"
+        return 0
+    fi
+    remembering || return 0
+    local dir="${XDG_CONFIG_HOME:-$HOME/.config}/game-mode-keep-apps"
+    local file="$dir/sound" game=off desktop=off tmp
+    if [ -r "$file" ]; then
+        grep -qx 'game-sound-on-gnome=on' "$file" && game=on
+        grep -qx 'gnome-sound-in-game=on' "$file" && desktop=on
+    fi
+    [ -z "${GAME_MODE_GAME_SOUND:-}" ] || game="$GAME_MODE_GAME_SOUND"
+    [ -z "${GAME_MODE_DESKTOP_SOUND:-}" ] || desktop="$GAME_MODE_DESKTOP_SOUND"
+    run mkdir -p "$dir"
+    tmp="$(mktemp "$dir/.sound.XXXXXX")"
+    printf 'game-sound-on-gnome=%s\ngnome-sound-in-game=%s\n' "$game" "$desktop" > "$tmp"
+    run mv -f "$tmp" "$file"
+    ok "game mode sound: hear the game on GNOME $game, hear GNOME apps in game mode $desktop"
 }
 
 # The popup keys themselves ship in dconf/core.ini so the whole preset stays

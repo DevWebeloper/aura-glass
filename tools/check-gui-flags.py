@@ -90,6 +90,8 @@ def state(**kw):
     s.window_menu = kw.get("window_menu", True)
     s.top_bar_icon = kw.get("top_bar_icon", True)
     s.game_mode_button = kw.get("game_mode_button", False)
+    s.game_sound_on_gnome = kw.get("game_sound_on_gnome", False)
+    s.gnome_sound_in_game = kw.get("gnome_sound_in_game", False)
     s.maximized_panel_brightness = kw.get("maximized_panel_brightness", 40)
     # 100 is whole static blur (default)
     s.maximized_opacity = kw.get("maximized_opacity", 100)
@@ -530,6 +532,23 @@ CASES = [
     ("the game mode button turns off again", state(game_mode_button=True),
      FROSTED, ["--no-game-mode-button"]),
 
+    ("the game sound on GNOME turns on", FROSTED,
+     state(game_sound_on_gnome=True), ["--game-mode-game-sound"]),
+
+    ("the game sound on GNOME turns off again",
+     state(game_sound_on_gnome=True), FROSTED, ["--no-game-mode-game-sound"]),
+
+    ("the GNOME sound in game mode turns on", FROSTED,
+     state(gnome_sound_in_game=True), ["--game-mode-desktop-sound"]),
+
+    ("the GNOME sound in game mode turns off again",
+     state(gnome_sound_in_game=True), FROSTED,
+     ["--no-game-mode-desktop-sound"]),
+
+    ("one sound choice moves and the other stays", state(gnome_sound_in_game=True),
+     state(game_sound_on_gnome=True, gnome_sound_in_game=True),
+     ["--game-mode-game-sound"]),
+
     ("smooth animations on", FROSTED,
      state(smooth_animations=True), ["--smooth-animations"]),
 
@@ -962,6 +981,32 @@ with tempfile.TemporaryDirectory() as conf:
                                 "read %r, want %r" % (text, machine, got, want))
 gui.game_mode_state = saved_state
 gui.CONF_DIR = saved_conf
+
+# The add-on's sound file is the stored choice (no memo): a missing file or line
+# reads off, and only an exact key=on reads on. GLib caches the config
+# directory, so the fixture replaces the path function rather than XDG.
+saved_sound_file = gui.game_mode_sound_file
+with tempfile.TemporaryDirectory() as addon:
+    sound = os.path.join(addon, "sound")
+    gui.game_mode_sound_file = lambda: sound
+    for text, want in ((None, (False, False)),
+                       ("", (False, False)),
+                       ("game-sound-on-gnome=on\n", (True, False)),
+                       ("gnome-sound-in-game=on\n", (False, True)),
+                       ("game-sound-on-gnome=on\ngnome-sound-in-game=off\n",
+                        (True, False)),
+                       ("game-sound-on-gnome=off\ngnome-sound-in-game=on\n",
+                        (False, True)),
+                       ("game-sound-on-gnome=yes\n", (False, False))):
+        if text is not None:
+            with open(sound, "w", encoding="utf-8") as fh:
+                fh.write(text)
+        got_state = gui.Settings()
+        got = (got_state.game_sound_on_gnome, got_state.gnome_sound_in_game)
+        if got != want:
+            failures.append("game mode sound file %r: read %r, want %r"
+                            % (text, got, want))
+gui.game_mode_sound_file = saved_sound_file
 
 # game_mode_state against fixtures: its inputs are module constants and PATH,
 # so each answer can be reached without touching the machine.
