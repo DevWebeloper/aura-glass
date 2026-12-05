@@ -818,10 +818,19 @@ the build runs against the shell installed now, and WhiteSur's pinned sources
 pick the same CSS for every GNOME from 48 up. It stands down and leaves the
 warning where `install.sh --gdm` should have a person: no `sassc` (WhiteSur would
 install it with a full system upgrade), a shell outside the tested 48-51, no
-picture, no repo, a declined prompt or a failed build. No pacman hook: it would be
+picture, no repo, a preview run, a declined prompt or a failed build. A build that
+runs but leaves no Aura Glass theme keeps the old memo, so the warning stays, and
+`gdm-rebuild-tried` holds that file's checksum so neither the watcher nor the next
+login retries it until the file changes. Two callers (an install run restarts the
+service and runs `--once`) are serialized by `gdm-rebuild.lock`; the rebuild holds
+no operation lock, like the look sync beside it, because it writes only system
+files, its memo and its cache files. No pacman hook: it would be
 Arch only and need a root-owned copy of the sources. `tools/check-gdm-perms.sh`
-covers the rebuild and each stand-down with stubs; not yet seen through a real
-package update.
+covers the rebuild and each stand-down with stubs. Limits: an update while no
+session runs, or a reboot within seconds of one, gives one stock login screen
+before the next login heals it; a declined polkit prompt leaves the warning until
+the next login; only the `sudo -n` root path has run for real (the polkit path
+has not). Not yet seen through a real package update.
 
 ---
 

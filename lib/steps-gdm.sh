@@ -416,6 +416,9 @@ compile_gdm_theme_root() {
 # full system upgrade), a shell outside the tested 48-51, or no picture yet.
 rebuild_gdm_theme() {
     local src="$SRC_CACHE/WhiteSur-gtk-theme" target="${AURA_GDM_TARGET:-/usr/share/backgrounds/aura-gdm.png}" major log
+    # A preview (aura-glass-preview exports PREVIEW_MODE to what it runs) records
+    # nothing, so a rebuild there would ask for root and repeat at the next check.
+    remembering || return 1
     [ -r "$CONF_DIR/gdm-installed" ] && [ -s "$target" ] || return 1
     have sassc && have glib-compile-resources || return 1
     major="$(gnome_major)" || return 1
@@ -431,6 +434,20 @@ rebuild_gdm_theme() {
     if [ -r "$CONF_DIR/gdm-gresource" ] && sha256sum -c --status "$CONF_DIR/gdm-gresource" 2>/dev/null; then
         return 0
     fi
+    # The memo as it stands, and the file it names. A build that leaves no Aura
+    # Glass theme behind gets this memo back (record_gdm_gresource deletes it, and
+    # with no memo the sync would go quiet for good), and the checksum of what it
+    # left goes in gdm-rebuild-tried: the build itself rewrote the file, so the
+    # sync's watcher would call this again at once, and so would every login.
+    # While that file is unchanged this stands down and the sync only warns.
+    local prev="" gr="" tried="${lock%/*}/gdm-rebuild-tried"
+    if [ -r "$CONF_DIR/gdm-gresource" ]; then
+        prev="$(cat "$CONF_DIR/gdm-gresource")"
+        gr="${prev%%$'\n'*}"; gr="${gr#*  }"
+    fi
+    if [ -n "$gr" ] && [ -r "$gr" ] && [ -r "$tried" ] && [ "$(sha256sum <"$gr")" = "$(cat "$tried")" ]; then
+        return 1
+    fi
 
     clone_pinned "$WHITESUR_REPO" "$WHITESUR_REF" "$src" || return 1
     patch_gdm_theme_src "$src"
@@ -441,7 +458,13 @@ rebuild_gdm_theme() {
     fi
     rm -f "$log"
     record_gdm_gresource
-    [ -r "$CONF_DIR/gdm-gresource" ] && sha256sum -c --status "$CONF_DIR/gdm-gresource"
+    if [ -r "$CONF_DIR/gdm-gresource" ] && sha256sum -c --status "$CONF_DIR/gdm-gresource"; then
+        rm -f "$tried"
+        return 0
+    fi
+    [ -z "$prev" ] || printf '%s\n' "$prev" >"$CONF_DIR/gdm-gresource"
+    [ -z "$gr" ] || [ ! -r "$gr" ] || sha256sum <"$gr" >"$tried"
+    return 1
 }
 
 # The name, plus what its links and lookups reach in the same directory:

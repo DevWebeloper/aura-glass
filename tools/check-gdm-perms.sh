@@ -61,7 +61,9 @@ order="$(
 
 # KI-30: a replaced login theme is rebuilt with root and its checksum recorded
 # again; a shell outside 48-51, no sassc or a failed build leaves it to the warning.
-rebuild_case() { # major has-sassc build-ok -> "rc root-calls memo-matches"
+# A build that writes no Aura Glass theme (build 2) keeps the old memo, so the
+# warning stays, and is not retried on the file it wrote.
+rebuild_case() { # major has-sassc build(0 fail, 1 ok, 2 no theme) -> "rc root-calls memo-matches memo-kept"
     local t_major="$1" t_sassc="$2" t_build="$3"
     (
         REPO_ROOT="$REPO" CONF_DIR="$work/rb/conf" SRC_CACHE="$work/rb/src" DRY_RUN=0 XDG_CACHE_HOME="$work/rb/cache"
@@ -71,6 +73,7 @@ rebuild_case() { # major has-sassc build-ok -> "rc root-calls memo-matches"
         # shellcheck source=/dev/null
         source "$REPO/lib/steps-gdm.sh"
         GDM_GRESOURCE_CANDIDATES=("$work/rb/gr")
+        echo old > "$work/rb/gr"; sha256sum "$work/rb/gr" > "$CONF_DIR/gdm-gresource"
         echo stock > "$work/rb/gr"
         info() { :; }; ok() { :; }; warn() { :; }
         remembering() { true; }
@@ -78,21 +81,30 @@ rebuild_case() { # major has-sassc build-ok -> "rc root-calls memo-matches"
         have() { [ "$1" != sassc ] || [ "$t_sassc" = 1 ]; }
         clone_pinned() { mkdir -p "$3"; }
         patch_gdm_theme_src() { :; }
-        calls=0
+        : > "$work/rb/calls"
         gdm_run_privileged() {
-            calls=$((calls + 1))
-            [ "$1" = compile_gdm_theme_root ] && [ "$t_build" = 1 ] || return 1
-            echo "url(file:///usr/share/backgrounds/aura-gdm.png)" > "$work/rb/gr"
+            echo x >> "$work/rb/calls"
+            [ "$1" = compile_gdm_theme_root ] && [ "$t_build" != 0 ] || return 1
+            if [ "$t_build" = 1 ]; then
+                echo "url(file:///usr/share/backgrounds/aura-gdm.png)" > "$work/rb/gr"
+            else
+                echo stock-rebuilt > "$work/rb/gr"
+            fi
         }
-        rc=0; rebuild_gdm_theme >/dev/null 2>&1 || rc=$?
+        # Each call in its own process, as the sync runs it, so the lock is let go.
+        rc=0; (rebuild_gdm_theme) >/dev/null 2>&1 || rc=$?
+        [ "$t_build" != 2 ] || (rebuild_gdm_theme) >/dev/null 2>&1 || true
+        calls="$(wc -l < "$work/rb/calls")"
         m=0; sha256sum -c --status "$CONF_DIR/gdm-gresource" 2>/dev/null && m=1
-        echo "$rc $calls $m"
+        k=0; [ -s "$CONF_DIR/gdm-gresource" ] && k=1
+        echo "$rc $calls $m $k"
     )
 }
-r="$(rebuild_case 51 1 1)"; [ "$r" = "0 1 1" ] || bad "replaced login theme not rebuilt on GNOME 51: $r"
-r="$(rebuild_case 52 1 1)"; [ "${r#* }" = "0 0" ] || bad "login theme rebuilt on an untested GNOME 52: $r"
-r="$(rebuild_case 51 0 1)"; [ "${r#* }" = "0 0" ] || bad "login theme rebuilt without sassc: $r"
+r="$(rebuild_case 51 1 1)"; [ "$r" = "0 1 1 1" ] || bad "replaced login theme not rebuilt on GNOME 51: $r"
+r="$(rebuild_case 52 1 1)"; [ "${r#* }" = "0 0 1" ] || bad "login theme rebuilt on an untested GNOME 52: $r"
+r="$(rebuild_case 51 0 1)"; [ "${r#* }" = "0 0 1" ] || bad "login theme rebuilt without sassc: $r"
 r="$(rebuild_case 51 1 0)"; [ "${r%% *}" != 0 ] || bad "failed login theme build reported as rebuilt: $r"
+r="$(rebuild_case 51 1 2)"; [ "${r%% *}" != 0 ] && [ "${r#* }" = "1 0 1" ] || bad "build without the theme dropped the memo or was retried: $r"
 
 [ "$fail" = 0 ] && echo "check-gdm-perms: ok"
 exit "$fail"

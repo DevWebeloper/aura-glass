@@ -48,8 +48,9 @@ check_gresource() {
 }
 
 # install_gdm copies the desktop's cursor and icons for the login screen, which
-# takes root, so a later change of pack or accent stops there. It only warns, the
-# same way. Light and dark of one pack count as the same: icon-sync swaps between
+# takes root, so a later change of pack or accent stops there. It is redone here
+# the same way as the theme above: with root, warning only when that fails. Light
+# and dark of one pack count as the same: icon-sync swaps between
 # them with the colour scheme, and the choice install_gdm made still stands.
 # Twin of gdm_cursor_copy_complete in lib/steps-gdm.sh (why it exists is there):
 # this fast path runs at every login without sourcing lib/.

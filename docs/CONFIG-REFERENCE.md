@@ -438,6 +438,7 @@ that subtree is written.
 | `~/.config/environment.d/aura-glass.conf` | only with `--smooth-animations` |
 | `~/.cache/aura-glass/src/` | pinned checkouts (`$SRC_CACHE`) |
 | `~/.cache/aura-glass/operation.lock` | the writer lock |
+| `~/.cache/aura-glass/gdm-rebuild.lock`, `gdm-rebuild-tried` | `rebuild_gdm_theme`: one login theme rebuild at a time; the checksum of a build that left no theme, so it is not retried (KI-30) |
 | `~/.local/share/fonts/aura-glass/` | downloaded fonts |
 | `~/.local/lib/libblur-effect-1.0.so*` | an old rootless gnome-rounded-blur build. No longer written; removed by `uninstall.sh` (KI-12) |
 
