@@ -1,19 +1,8 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
-  <defs>
-    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#2c2247"/>
-      <stop offset="1" stop-color="#140f22"/>
-    </linearGradient>
-    <linearGradient id="ring" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="#c4b5fd"/>
-      <stop offset="1" stop-color="#7c3aed"/>
-    </linearGradient>
-    <filter id="glow" x="-60%" y="-60%" width="220%" height="220%">
-      <feGaussianBlur stdDeviation="6"/>
-    </filter>
-  </defs>
-  <rect x="2" y="2" width="124" height="124" rx="30" fill="url(#bg)"/>
-  <rect x="2" y="2" width="124" height="60" rx="30" fill="#ffffff" opacity="0.05"/>
-  <circle cx="64" cy="58" r="26" fill="none" stroke="url(#ring)" stroke-width="14" opacity="0.35" filter="url(#glow)"/>
-  <circle cx="64" cy="58" r="22" fill="none" stroke="url(#ring)" stroke-width="9"/>
-</svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128"><defs><linearGradient id="bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#231b3d"/><stop offset="1" stop-color="#0c0a17"/></linearGradient> <linearGradient id="edge" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".85"/><stop offset=".5" stop-color="#fff" stop-opacity=".18"/><stop offset="1" stop-color="#fff" stop-opacity=".45"/></linearGradient>
+<filter id="b" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="9"/></filter>
+<radialGradient id="spec" cx=".35" cy=".25" r=".6"><stop offset="0" stop-color="#fff" stop-opacity=".45"/><stop offset="1" stop-color="#fff" stop-opacity=".04"/></radialGradient>
+<clipPath id="sq"><rect x="2" y="2" width="124" height="124" rx="28"/></clipPath></defs>
+<rect x="2" y="2" width="124" height="124" rx="28" fill="url(#bg)"/>
+<g clip-path="url(#sq)" filter="url(#b)"><circle cx="48" cy="50" r="24" fill="#8b5cf6"/><circle cx="82" cy="78" r="22" fill="#22d3ee"/><circle cx="50" cy="86" r="16" fill="#f472b6"/></g>
+<circle cx="64" cy="64" r="34" fill="url(#spec)" stroke="url(#edge)" stroke-width="1.6"/>
+<path d="M42 50a26 26 0 0 1 20-18" fill="none" stroke="#fff" stroke-opacity=".7" stroke-width="3" stroke-linecap="round"/></svg>

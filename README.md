@@ -110,6 +110,20 @@ while you're on battery, while the GPU is busy (≥ 80 % for ~6 s), or while a g
 you picked is focused and fullscreen. It comes back when the trigger clears.
 Your saved settings are never changed by this.
 
+## Game mode and Joydesk
+
+For a couch or living-room PC, Aura Glass ties GNOME to your game controller:
+
+- **Game mode button** in Quick Settings: a 5-second countdown, then it takes
+  you to your gamescope (Steam) session. It shows only when gamescope, a Steam
+  game session and a way back to GNOME are installed. The settings app has a
+  **Game mode** page that checks all three and has a **Switch now** button.
+- **[Joydesk](https://github.com/DevWebeloper/joydesk)**, a recommended GNOME
+  Shell extension: a game controller moves the pointer, clicks, scrolls and
+  types with GNOME's on-screen keyboard, on the desktop and the lock screen.
+  It is installed but off until you say yes (`--joydesk` or the settings app).
+  Tested on GNOME 51 only; it needs libmanette.
+
 ## Aura Glass Settings
 
 Open **Aura Glass** from the app grid, or run `aura-glass-settings`.
@@ -220,6 +234,17 @@ load or while a fullscreen game is focused.
 **Is it safe to try, and how do I remove it?**
 Everything installs under your home folder except two opt-in steps (system
 packages and the GDM login screen). `./uninstall.sh` takes it back out.
+
+**Can I use a game controller on the GNOME desktop?**
+Yes, with Joydesk, which Aura Glass installs as a recommended extension. The
+left stick moves the pointer, the face buttons click, press Enter and Escape,
+and GNOME's on-screen keyboard opens when you click a text box. It works on the
+lock screen too, and on the login screen if you opt in. Tested on GNOME 51.
+
+**Does Aura Glass have a game mode for Steam?**
+Yes. Where gamescope and a Steam game session are installed, a Game mode button
+in Quick Settings switches to that session after a 5-second countdown, and the
+settings app's Game mode page checks your setup first.
 
 **Does it change the login screen?**
 Only if you ask for it: the GDM step themes the login screen and keeps its
