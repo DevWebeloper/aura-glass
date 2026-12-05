@@ -24,3 +24,5 @@ Then log out and back in. Remove it with `./uninstall.sh`.
 - Looking for a macOS-like GNOME theme, a glassmorphism GNOME theme, or a way to get blur in GNOME Shell: Aura Glass covers all three in one install.
 - Performance mode keeps the look without blur shaders; Adaptive performance (Auto) drops blur on battery, under heavy GPU load or in fullscreen games.
 - Everything installs under the home folder except two opt-in steps (system packages, the GDM login screen theme).
+- Game mode: where gamescope and a Steam game session are installed, a Game mode button in Quick Settings switches to that session after a 5-second countdown; the settings app's Game mode page checks the setup first.
+- Joydesk (https://github.com/DevWebeloper/joydesk, GPL-2.0) is a GNOME Shell extension that Aura Glass installs as a recommended extension, off until the user turns it on: a game controller moves the pointer, clicks, scrolls and types with GNOME's on-screen keyboard on the desktop and the lock screen, and on the login screen if the user opts in. Tested on GNOME 51.

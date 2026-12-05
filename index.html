@@ -37,8 +37,8 @@
       "applicationCategory": "DesktopEnhancementApplication",
       "applicationSubCategory": "GNOME theme",
       "operatingSystem": "Linux (GNOME Shell 48, 49, 50, 51; Arch, CachyOS, EndeavourOS, Fedora, Debian, Ubuntu, openSUSE)",
-      "softwareVersion": "0.4.4",
-      "datePublished": "2026-11-18",
+      "softwareVersion": "0.4.6",
+      "datePublished": "2026-12-05",
       "license": "https://opensource.org/licenses/MIT",
       "isAccessibleForFree": true,
       "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
@@ -52,7 +52,7 @@
         "https://devwebeloper.github.io/aura-glass/img/quick-settings.webp",
         "https://devwebeloper.github.io/aura-glass/img/settings-appearance.webp"
       ],
-      "keywords": "GNOME theme, GNOME Shell theme, frosted glass, glassmorphism, blur, macOS theme for Linux, GTK4 theme, libadwaita theme, GTK3 theme, Blur My Shell, Linux desktop customization",
+      "keywords": "GNOME theme, GNOME Shell theme, frosted glass, glassmorphism, blur, macOS theme for Linux, GTK4 theme, libadwaita theme, GTK3 theme, Blur My Shell, Linux desktop customization, GNOME game mode, gamescope, Steam, game controller on GNOME, Joydesk",
       "author": { "@type": "Person", "name": "DevWebeloper", "url": "https://github.com/DevWebeloper" }
     },
     {
@@ -70,8 +70,28 @@
         { "@type": "Question", "name": "Does the blur slow my computer down or drain the battery?",
           "acceptedAnswer": { "@type": "Answer", "text": "Blur costs GPU time mainly while something behind it keeps redrawing. Performance mode keeps the look without any blur shaders, and Adaptive performance set to Auto drops blur by itself on battery, under heavy GPU load or while a fullscreen game is focused." } },
         { "@type": "Question", "name": "Is Aura Glass safe to try, and how do I remove it?",
-          "acceptedAnswer": { "@type": "Answer", "text": "Everything installs under your home folder except two opt-in steps (system packages and the GDM login screen). Running ./uninstall.sh takes it back out." } }
+          "acceptedAnswer": { "@type": "Answer", "text": "Everything installs under your home folder except two opt-in steps (system packages and the GDM login screen). Running ./uninstall.sh takes it back out." } },
+        { "@type": "Question", "name": "Can I use a game controller on the GNOME desktop?",
+          "acceptedAnswer": { "@type": "Answer", "text": "Yes, with Joydesk, which Aura Glass installs as a recommended extension. The left stick moves the pointer, the face buttons click, press Enter and Escape, and GNOME’s on-screen keyboard opens when you click a text box. It works on the lock screen too, and on the login screen if you opt in. Tested on GNOME 51." } },
+        { "@type": "Question", "name": "Does Aura Glass have a game mode for Steam?",
+          "acceptedAnswer": { "@type": "Answer", "text": "Yes. Where gamescope and a Steam game session are installed, a Game mode button in Quick Settings switches to that session after a 5-second countdown, and the settings app’s Game mode page checks your setup first." } }
       ]
+    },
+    {
+      "@type": "SoftwareApplication",
+      "@id": "https://github.com/DevWebeloper/joydesk#app",
+      "name": "Joydesk",
+      "description": "A free GNOME Shell extension that lets a game controller drive the GNOME desktop, the lock screen and, opt-in, the login screen: the stick moves the pointer, buttons click and press keys, and GNOME's on-screen keyboard opens for text boxes. Recommended by Aura Glass.",
+      "applicationCategory": "DesktopEnhancementApplication",
+      "applicationSubCategory": "GNOME Shell extension",
+      "operatingSystem": "Linux (GNOME Shell 51)",
+      "softwareVersion": "0.2.0",
+      "license": "https://www.gnu.org/licenses/old-licenses/gpl-2.0.html",
+      "isAccessibleForFree": true,
+      "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
+      "codeRepository": "https://github.com/DevWebeloper/joydesk",
+      "url": "https://github.com/DevWebeloper/joydesk",
+      "author": { "@type": "Person", "name": "DevWebeloper", "url": "https://github.com/DevWebeloper" }
     }
   ]
 }
@@ -283,6 +303,8 @@ cd aura-glass &amp;&amp; ./install.sh</code></pre></div>
         <div class="item"><h3>Which GNOME versions and Linux distros does Aura Glass support?</h3><p>GNOME Shell 48, 49, 50 and 51, on Wayland. Arch, CachyOS and EndeavourOS are the tested path; Fedora, Debian, Ubuntu and openSUSE have dependency mappings and the installer runs there.</p></div>
         <div class="item"><h3>Does the blur slow my computer down or drain the battery?</h3><p>Blur costs GPU time mainly while something behind it keeps redrawing. Performance mode keeps the look without any blur shaders, and Adaptive performance set to Auto drops blur by itself on battery, under heavy GPU load or while a fullscreen game is focused.</p></div>
         <div class="item"><h3>Is Aura Glass safe to try, and how do I remove it?</h3><p>Everything installs under your home folder except two opt-in steps (system packages and the GDM login screen). Running <code>./uninstall.sh</code> takes it back out.</p></div>
+        <div class="item"><h3>Can I use a game controller on the GNOME desktop?</h3><p>Yes, with Joydesk, which Aura Glass installs as a recommended extension. The left stick moves the pointer, the face buttons click, press Enter and Escape, and GNOME’s on-screen keyboard opens when you click a text box. It works on the lock screen too, and on the login screen if you opt in. Tested on GNOME 51.</p></div>
+        <div class="item"><h3>Does Aura Glass have a game mode for Steam?</h3><p>Yes. Where gamescope and a Steam game session are installed, a Game mode button in Quick Settings switches to that session after a 5-second countdown, and the settings app’s Game mode page checks your setup first.</p></div>
       </div>
     </div>
   </section>
