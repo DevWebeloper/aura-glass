@@ -737,8 +737,8 @@ SEARCH_TABS = {
         "bars": ["titlebar", "window buttons", "traffic lights",
                  "button style", "close button", "tray", "indicator",
                  "top bar icon", "quick settings", "quick settings size",
-                 "compact", "game mode", "gamescope", "gamepad",
-                 "game sound"],
+                 "compact"],
+        "game": ["game mode", "gamescope", "gamepad", "game sound"],
     },
     "apps": {
         "apps": ["allow", "block", "per-app", "whitelist", "blacklist",
@@ -1312,27 +1312,21 @@ GAME_MODE_SUBTITLES = {
 }
 
 
-def game_mode_state():
-    """Whether the Helper can show its game mode button: "ready", "missing"
-    (no gamescope or no gamescope session) or "autologin" (GDM logs in by
-    itself, so a switch would leave no way back to GNOME). The Helper's own
-    rules, in its gamescopeSession, gameModeCommand and gdmLogsInAutomatically:
-    a switch-to-gamescope command of the user's own knows its way back and
-    beats the autologin check."""
-    if not shutil.which("gamescope"):
-        return "missing"
-    session = False
+def gamescope_session_installed():
+    """A gamescope*.desktop in a Wayland session folder, as the Helper's
+    gamescopeSession looks for."""
     for path in WAYLAND_SESSION_DIRS:
         try:
             names = os.listdir(path)
         except OSError:
             continue
         if any(re.match(r"gamescope.*\.desktop$", name) for name in names):
-            session = True
-    if not session:
-        return "missing"
-    if os.access(GAME_MODE_COMMAND, os.X_OK):
-        return "ready"
+            return True
+    return False
+
+
+def gdm_logs_in_automatically():
+    """GDM's automatic login, as the Helper's gdmLogsInAutomatically reads it."""
     for path in GDM_CONF_FILES:
         try:
             with open(path, encoding="utf-8", errors="replace") as fh:
@@ -1341,8 +1335,49 @@ def game_mode_state():
             continue
         if re.search(r"^\s*AutomaticLoginEnable\s*=\s*(true|1)\s*$", text,
                      re.I | re.M):
-            return "autologin"
+            return True
+    return False
+
+
+def game_mode_state():
+    """Whether the Helper can show its game mode button: "ready", "missing"
+    (no gamescope or no gamescope session) or "autologin" (GDM logs in by
+    itself, so a switch would leave no way back to GNOME). The Helper's own
+    rules, in its gamescopeSession, gameModeCommand and gdmLogsInAutomatically:
+    a switch-to-gamescope command of the user's own knows its way back and
+    beats the autologin check."""
+    if not shutil.which("gamescope") or not gamescope_session_installed():
+        return "missing"
+    if os.access(GAME_MODE_COMMAND, os.X_OK):
+        return "ready"
+    if gdm_logs_in_automatically():
+        return "autologin"
     return "ready"
+
+
+def game_mode_checks():
+    """game_mode_state's tests one by one, for the Game mode tab's checklist:
+    (title, ok, required, what it says). The add-on line is not required:
+    without it game mode works, only its two sound choices do not."""
+    way_back = (os.access(GAME_MODE_COMMAND, os.X_OK)
+                or not gdm_logs_in_automatically())
+    addon = os.path.exists(GAME_MODE_ADDON_LAUNCHER)
+    return [
+        ("Gamescope", bool(shutil.which("gamescope")), True,
+         "Installed" if shutil.which("gamescope")
+         else "Not installed. Install the gamescope package"),
+        ("Steam game session", gamescope_session_installed(), True,
+         "Installed" if gamescope_session_installed()
+         else "Not installed. Install a gamescope session, such as "
+              "gamescope-session-steam"),
+        ("A way back to GNOME", way_back, True,
+         "Automatic login is off" if way_back
+         else "Automatic login is on. Turn it off in GNOME Settings, "
+              "Users"),
+        ("Sound add-on", addon, False,
+         "Installed" if addon
+         else "Optional. Needed only for the two sound choices"),
+    ]
 
 
 # The separate game mode add-on ("game mode keeps my apps") reads its two sound
@@ -6262,35 +6297,6 @@ class Window(Adw.ApplicationWindow):
         self._top_bar_icon_row.connect("notify::active", self._on_changed,
                                        "top_bar_icon")
         top_bar.add(self._top_bar_icon_row)
-        self._game_mode_state = game_mode_state()
-        self._game_mode_button_row = Adw.SwitchRow(
-            title="Game mode button",
-            subtitle=GAME_MODE_SUBTITLES[self._game_mode_state],
-            active=self._applied.game_mode_button)
-        # Always able to switch off, whatever the machine looks like now.
-        self._game_mode_button_row.set_sensitive(
-            self._game_mode_state == "ready" or self._applied.game_mode_button)
-        self._game_mode_button_row.connect("notify::active", self._on_changed,
-                                           "game_mode_button")
-        top_bar.add(self._game_mode_button_row)
-        # Only where the separate game mode add-on is installed: they set its
-        # two sound choices, which live in its own file.
-        for attr, title, subtitle in (
-                ("_game_sound_row", "Hear the game on GNOME",
-                 "The game keeps running; Steam gets no controller input "
-                 "while GNOME is on screen"),
-                ("_desktop_sound_row", "Hear GNOME apps in game mode",
-                 "Apps playing sound when you switch keep running")):
-            row = Adw.SwitchRow(title=title, subtitle=subtitle)
-            row.set_visible(os.path.exists(GAME_MODE_ADDON_LAUNCHER))
-            setattr(self, attr, row)
-            top_bar.add(row)
-        self._game_sound_row.set_active(self._applied.game_sound_on_gnome)
-        self._desktop_sound_row.set_active(self._applied.gnome_sound_in_game)
-        self._game_sound_row.connect("notify::active", self._on_changed,
-                                     "game_sound_on_gnome")
-        self._desktop_sound_row.connect("notify::active", self._on_changed,
-                                        "gnome_sound_in_game")
         self._quick_settings_size_row = self._combo(
             "Quick Settings size", "", QUICK_SETTINGS_SIZES,
             self._applied.quick_settings_size, "quick_settings_size")
@@ -6303,7 +6309,97 @@ class Window(Adw.ApplicationWindow):
              packs_page),
             ("bars", "Titlebar & top bar",
              "preferences-desktop-display-symbolic", page),
+            ("game", "Game mode", "input-gaming-symbolic",
+             self._build_game_mode_tab()),
         ])
+
+    def _build_game_mode_tab(self):
+        """Always there. Its Enable switch is the Game mode button
+        (--game-mode-button). Turning it on checks the machine again, and
+        the checklist says what is missing; the sound rows stay dimmed until
+        it is on and the add-on they set is installed."""
+        page = Adw.PreferencesPage()
+
+        enable = Adw.PreferencesGroup(
+            title="Game mode",
+            description="Switch from GNOME to a full-screen Steam session "
+                        "and back, from a gamepad button in Quick Settings.")
+        self._game_mode_state = game_mode_state()
+        self._game_mode_button_row = Adw.SwitchRow(
+            title="Enable game mode",
+            active=self._applied.game_mode_button)
+        # Before _on_changed, so a switch-on the machine cannot take is put
+        # back before the change is counted.
+        self._game_mode_button_row.connect("notify::active",
+                                           self._on_game_mode_toggled)
+        self._game_mode_button_row.connect("notify::active", self._on_changed,
+                                           "game_mode_button")
+        enable.add(self._game_mode_button_row)
+        page.add(enable)
+
+        needs = Adw.PreferencesGroup(title="What it needs")
+        self._game_mode_check_rows = []
+        for _ in game_mode_checks():
+            icon = Gtk.Image()
+            row = Adw.ActionRow()
+            row.add_prefix(icon)
+            needs.add(row)
+            self._game_mode_check_rows.append((row, icon))
+        page.add(needs)
+
+        # They set the separate game mode add-on's two sound choices, which
+        # live in its own file (game_mode_sound_file).
+        self._game_sound_group = Adw.PreferencesGroup(title="Sound")
+        for attr, title, subtitle in (
+                ("_game_sound_row", "Hear the game on GNOME",
+                 "The game keeps running; Steam gets no controller input "
+                 "while GNOME is on screen"),
+                ("_desktop_sound_row", "Hear GNOME apps in game mode",
+                 "Apps playing sound when you switch keep running")):
+            row = Adw.SwitchRow(title=title, subtitle=subtitle)
+            setattr(self, attr, row)
+            self._game_sound_group.add(row)
+        self._game_sound_row.set_active(self._applied.game_sound_on_gnome)
+        self._desktop_sound_row.set_active(self._applied.gnome_sound_in_game)
+        self._game_sound_row.connect("notify::active", self._on_changed,
+                                     "game_sound_on_gnome")
+        self._desktop_sound_row.connect("notify::active", self._on_changed,
+                                        "gnome_sound_in_game")
+        page.add(self._game_sound_group)
+
+        self._update_game_mode_tab()
+        return page
+
+    def _on_game_mode_toggled(self, row, _pspec):
+        self._game_mode_state = game_mode_state()
+        # Not on a machine that cannot run it. Already on stays turnable off
+        # and back on, whatever the machine looks like now.
+        if (row.get_active() and self._game_mode_state != "ready"
+                and not self._applied.game_mode_button):
+            row.set_active(False)
+            self._toasts.add_toast(Adw.Toast(
+                title="Game mode needs a few things first: see What it needs"))
+        self._update_game_mode_tab()
+
+    def _update_game_mode_tab(self):
+        on = self._game_mode_button_row.get_active()
+        self._game_mode_button_row.set_subtitle(
+            GAME_MODE_SUBTITLES[self._game_mode_state])
+        for (row, icon), (title, ok, required, text) in zip(
+                self._game_mode_check_rows, game_mode_checks()):
+            row.set_title(title)
+            row.set_subtitle(text)
+            icon.set_from_icon_name("object-select-symbolic" if ok
+                                    else "dialog-warning-symbolic")
+            for css in ("success", "warning", "error"):
+                icon.remove_css_class(css)
+            icon.add_css_class("success" if ok
+                               else "error" if required else "warning")
+        addon = os.path.exists(GAME_MODE_ADDON_LAUNCHER)
+        self._game_sound_group.set_description(
+            None if addon else "Needs the sound add-on (see What it needs)")
+        for row in (self._game_sound_row, self._desktop_sound_row):
+            row.set_sensitive(on and addon)
 
     def _build_your_look_group(self):
         """Save, Load and Undo, the whole look in one file.
