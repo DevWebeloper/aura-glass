@@ -1,56 +1,64 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <svg xmlns="http://www.w3.org/2000/svg" width="260" height="160" viewBox="0 0 260 160">
-  <!-- The game mode dialog's picture: a plain gamepad with the two middle buttons
-       (View and Menu on an Xbox pad) lit. White strokes: the theme is dark-only.
-       #78aeed (lit buttons, dashed lines) and #1a2a40 (the glyphs on them) are
-       placeholders: the extension swaps them for the shell's accent and accent text
-       colours each time the dialog opens (gameModePadFile), so the buttons follow
-       Settings > Appearance. Change both sides together; this file as it stands is
-       the fallback when the swap fails.
+  <!-- The game mode dialog's picture: a flat pad silhouette with View and Menu lit
+       and labelled in tags above them. Layout follows the 2026 Steam Controller: D-pad
+       and face buttons up top, View and Menu as small pills along the top edge, sticks
+       with a plain round centre button between them, two square trackpads below. No
+       logos. White fills and strokes: the theme is dark-only.
+       #78aeed (lit buttons, their rings, leader lines and tags) and #1a2a40 (the glyphs
+       on them) are placeholders: the extension swaps them for the shell's accent and
+       accent text colours each time the dialog opens (gameModePadFile), so the buttons
+       follow Settings > Appearance. Change both sides together; this file as it stands
+       is the fallback when the swap fails.
        The extension shows it at 260x160 (the viewBox), so keep that ratio.
        The comment sits inside <svg>: the shell sniffs the first 256 bytes for
        "<svg" and calls the file plain XML (no picture) when it comes later. -->
-  <!-- body -->
-  <path d="M 70 30 C 90 26 170 26 190 30 C 220 30 232 45 238 70 L 250 120
-           C 255 145 235 158 215 148 C 202 141 190 120 175 112 L 85 112
-           C 70 120 58 141 45 148 C 25 158 5 145 10 120 L 22 70 C 28 45 40 30 70 30 Z"
-        fill="#ffffff" fill-opacity="0.07" stroke="#ffffff" stroke-opacity="0.85"
-        stroke-width="2.5" stroke-linejoin="round"/>
-
-  <!-- the other controls, dimmed -->
-  <g fill="none" stroke="#ffffff" stroke-opacity="0.4" stroke-width="2">
-    <circle cx="70" cy="62" r="14"/>
-    <circle cx="165" cy="94" r="12"/>
-    <path d="M 86 82 h 8 v 8 h 8 v 8 h -8 v 8 h -8 v -8 h -8 v -8 h 8 Z" stroke-linejoin="round"/>
-    <circle cx="190" cy="49" r="6"/>
-    <circle cx="178" cy="61" r="6"/>
-    <circle cx="202" cy="61" r="6"/>
-    <circle cx="190" cy="73" r="6"/>
-    <circle cx="130" cy="48" r="9"/>
+  <g transform="translate(23 32) scale(0.82)">
+    <g fill="none" stroke="#ffffff" stroke-opacity="0.28" stroke-width="8" stroke-linecap="round">
+      <path d="M 46 36 C 50 26 62 22 80 22"/>
+      <path d="M 214 36 C 210 26 198 22 180 22"/>
+    </g>
+    <g fill="#ffffff">
+      <path d="M 62 28 H 198 C 226 28 240 40 244 62 L 252 118 C 256 142 244 154 226 152 C 212 150 204 140 196 134 H 64 C 56 140 48 150 34 152 C 16 154 4 142 8 118 L 16 62 C 20 40 34 28 62 28 Z" fill-opacity="0.16"/>
+      <path d="M 56.5 47 h 7 v 7.5 h 7.5 v 7 h -7.5 v 7.5 h -7 v -7.5 h -7.5 v -7 h 7.5 Z" fill-opacity="0.4"/>
+      <circle cx="200" cy="47" r="5.5" fill-opacity="0.4"/>
+      <circle cx="189" cy="58" r="5.5" fill-opacity="0.4"/>
+      <circle cx="211" cy="58" r="5.5" fill-opacity="0.4"/>
+      <circle cx="200" cy="69" r="5.5" fill-opacity="0.4"/>
+      <circle cx="104" cy="76" r="12" fill-opacity="0.28"/>
+      <circle cx="104" cy="76" r="7" fill-opacity="0.45"/>
+      <circle cx="156" cy="76" r="12" fill-opacity="0.28"/>
+      <circle cx="156" cy="76" r="7" fill-opacity="0.45"/>
+      <circle cx="130" cy="58" r="7" fill-opacity="0.32"/>
+      <circle cx="130" cy="40" r="1.4" fill-opacity="0.7"/>
+      <rect x="124" y="121" width="12" height="6" rx="3" fill-opacity="0.3"/>
+    </g>
+    <g fill="#ffffff" fill-opacity="0.12">
+      <rect x="82" y="96" width="32" height="32" rx="7" transform="rotate(-6 98 112)"/>
+      <rect x="146" y="96" width="32" height="32" rx="7" transform="rotate(6 162 112)"/>
+    </g>
+    <g fill="#78aeed">
+      <rect x="78" y="35" width="32" height="20" rx="10" fill-opacity="0.3"/>
+      <rect x="82.0" y="39.0" width="24" height="12" rx="6.0"/>
+      <rect x="150" y="35" width="32" height="20" rx="10" fill-opacity="0.3"/>
+      <rect x="154.0" y="39.0" width="24" height="12" rx="6.0"/>
+    </g>
+    <g fill="none" stroke="#1a2a40" stroke-width="1.2" stroke-linejoin="round" stroke-linecap="round">
+      <rect x="90" y="41.8" width="5" height="4"/>
+      <rect x="93" y="44.2" width="5" height="4"/>
+      <path d="M 162.5 42.6 h 7 M 162.5 45 h 7 M 162.5 47.4 h 7"/>
+    </g>
   </g>
-
-  <!-- View and Menu, lit -->
-  <g fill="#78aeed">
-    <circle cx="112" cy="70" r="13" fill-opacity="0.3"/>
-    <circle cx="148" cy="70" r="13" fill-opacity="0.3"/>
-    <circle cx="112" cy="70" r="8.5"/>
-    <circle cx="148" cy="70" r="8.5"/>
+  <g stroke="#78aeed" stroke-width="1.5" stroke-linecap="round">
+    <path d="M 100.08 26 V 60.7"/>
+    <path d="M 159.12 26 V 60.7"/>
   </g>
-  <!-- View: two windows; Menu: three lines -->
-  <g fill="none" stroke="#1a2a40" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round">
-    <rect x="106.5" y="65" width="7" height="6"/>
-    <rect x="110.5" y="69" width="7" height="6"/>
-    <path d="M 143.5 66.5 h 9 M 143.5 70 h 9 M 143.5 73.5 h 9"/>
+  <g fill="#78aeed" fill-opacity="0.28" stroke="#78aeed" stroke-width="1.5">
+    <rect x="77.08" y="7" width="46" height="19" rx="9.5"/>
+    <rect x="136.12" y="7" width="46" height="19" rx="9.5"/>
   </g>
-
-  <!-- labels -->
-  <g stroke="#78aeed" stroke-width="1.5" stroke-dasharray="2 3" stroke-linecap="round">
-    <path d="M 112 83 L 103 123"/>
-    <path d="M 148 83 L 157 123"/>
-  </g>
-  <g fill="#ffffff" font-family="Cantarell, 'Adwaita Sans', sans-serif" font-size="12"
-     font-weight="bold" text-anchor="middle">
-    <text x="101" y="140">View</text>
-    <text x="159" y="140">Menu</text>
+  <g fill="#ffffff" font-family="Cantarell, 'Adwaita Sans', sans-serif" font-size="12" font-weight="bold" text-anchor="middle">
+    <text x="100.08" y="21">View</text>
+    <text x="159.12" y="21">Menu</text>
   </g>
 </svg>
