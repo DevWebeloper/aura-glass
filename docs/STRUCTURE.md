@@ -94,6 +94,7 @@ For "which file draws this button / owns this setting", use
 | `custom-osd-gnome50.patch` | Custom OSD on GNOME 50/51 |
 | `copyous-lazy-previews.patch` | Copyous: image cards show a 640px copy made by a separate `gjs` process (cached in `~/.cache/copyous@boerdereinar.dev/previews`, deleted with the entry), and load it only when the card comes near the visible part of the list. The list opens with 15 cards and adds more as its end comes near |
 | `wiggly-follow-cursor.patch` | Wiggly: measure the pointer in logical pixels before every shake, grow and shrink about its hotspot, follow the cursor theme itself (`theme.js`), and magnify the shape on screen: the theme's busy loop played, else the static shape named by its pixels and drawn from its largest frame or SVG. The magnified copy is hidden from pick, so a drop in the overview finds what is under it (KI-41) |
+| `tiling-assistant-monitor-guard.patch` | Tiling Assistant 56: `Util.safeWorkArea()` checks a monitor index against Mutter's own monitor count before `Meta.Window.get_work_area_for_monitor()`, which is a fatal assert in Mutter for a monitor that is gone. Five window calls use it; a gone monitor skips the operation instead of aborting GNOME Shell (KI-51) |
 
 ### `bin/`: commands (most installed into `~/.local/bin`)
 
