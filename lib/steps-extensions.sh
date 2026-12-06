@@ -527,6 +527,7 @@ install_extensions() {
     install_copyous_deps
     patch_copyous_extension
     patch_wiggly_extension
+    patch_tiling_assistant_extension
     patch_status_tray_extension
     patch_status_tray_icon_lookup
 }
@@ -645,8 +646,20 @@ patch_wiggly_extension() {
     # measured the texture and shrank to twice the pointer on fractional
     # scales). Fetched again from EGO and patched fresh; the old copy is put
     # back if the download fails, so Wiggly is never left missing.
-    if [ -f "$target/theme.js" ] && ! _wiggly_git_apply --check \
-       && [ "${DRY_RUN:-0}" != 1 ]; then
+    # A copy whose metadata does not name the running shell is fetched again
+    # too: EGO serves Wiggly 8 up to GNOME 50 and Wiggly 10 only for 51, and
+    # ext_supports_shell lets a 50 build stand on 51, so after a distro upgrade
+    # the old, unpatched 8 stayed in place, loaded with validation off, using
+    # the pointer watcher and seat calls 10 dropped for 51.
+    _wiggly_names_shell() {
+        [ -n "${GNOME_MAJOR:-}" ] || return 0
+        python3 -c 'import json,sys
+d = json.load(open(sys.argv[1], encoding="utf-8"))
+sys.exit(0 if sys.argv[2] in [str(v).split(".")[0] for v in d.get("shell-version", [])] else 1)' \
+            "$target/metadata.json" "$GNOME_MAJOR" 2>/dev/null
+    }
+    if { [ -f "$target/theme.js" ] || ! _wiggly_names_shell; } \
+       && ! _wiggly_git_apply --check && [ "${DRY_RUN:-0}" != 1 ]; then
         mv "$target" "$target.aura-glass-old"
         if install_ext_ego wiggly@mojarch && [ -d "$target" ]; then
             rm -rf "$target.aura-glass-old"
@@ -667,6 +680,46 @@ patch_wiggly_extension() {
         ok "Wiggly follows the cursor theme"
     else
         warn "could not patch Wiggly; its magnified cursor will not follow the cursor theme"
+    fi
+}
+
+# Tiling Assistant 56 (nothing newer upstream) aborts gnome-shell when a
+# monitor is unplugged, switched off (DPMS) or the layout changes while a
+# window is being dragged, resized or tiled: it keeps a monitor index and hands
+# it to Meta.Window.get_work_area_for_monitor(), which is a fatal g_assert in
+# Mutter for an index Mutter no longer has (upstream issues #416 and #440, both
+# open). patches/tiling-assistant-monitor-guard.patch adds Util.safeWorkArea()
+# and routes the five window calls (moveHandler, resizeHandler,
+# tilingWindowManager) through it; a call whose monitor is gone falls back to
+# the window's own monitor, and does nothing if that is gone too. The check is
+# against global.display.get_n_monitors(), Mutter's own count, because
+# Main.layoutManager.monitors can still list a monitor Mutter has dropped.
+# Applied to the EGO download, so an update that moves the code skips the patch
+# with a warning rather than half-applying it.
+patch_tiling_assistant_extension() {
+    local target="$EXT_DIR/tiling-assistant@leleat-on-github"
+    local patch="$REPO_ROOT/patches/tiling-assistant-monitor-guard.patch"
+    [ -d "$target" ] || return 0
+    # The ceiling is patch_wiggly_extension's: a dotfiles repo above the
+    # extension must not become the tree to patch.
+    _tiling_assistant_git_apply() {
+        ( cd "$target" && GIT_CEILING_DIRECTORIES="$EXT_DIR" git apply "$@" "$patch" ) 2>/dev/null
+    }
+    if _tiling_assistant_git_apply --reverse --check; then
+        return 0
+    fi
+    if ! _tiling_assistant_git_apply --check; then
+        warn "Tiling Assistant changed upstream; unplugging a monitor can still crash the shell"
+        return 0
+    fi
+    if [ "${DRY_RUN:-0}" = 1 ]; then
+        info "dry-run: apply $(basename "$patch") to tiling-assistant@leleat-on-github"
+        return 0
+    fi
+    if _tiling_assistant_git_apply; then
+        ok "Tiling Assistant survives a monitor being unplugged"
+    else
+        warn "could not patch Tiling Assistant; unplugging a monitor can still crash the shell"
     fi
 }
 

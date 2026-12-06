@@ -1,0 +1,130 @@
+diff --git a/src/extension/moveHandler.js b/src/extension/moveHandler.js
+index 56cd4b8..f470895 100644
+--- a/src/extension/moveHandler.js
++++ b/src/extension/moveHandler.js
+@@ -540,7 +540,11 @@ export default class TilingMoveHandler {
+         this._lastMonitorNr = currMonitorNr;
+ 
+         const wRect = window.get_frame_rect();
+-        const workArea = new Rect(window.get_work_area_for_monitor(this._monitorNr));
++        const safeWorkArea = Util.safeWorkArea(window, this._monitorNr);
++        if (!safeWorkArea)
++            return;
++
++        const workArea = new Rect(safeWorkArea);
+ 
+         const layoutPickerTileType = this._layoutPicker.tileType;
+         const isPicking = layoutPickerTileType !== LayoutPickerTileType.NONE;
+@@ -795,7 +799,11 @@ export default class TilingMoveHandler {
+         });
+ 
+         const monitor = global.display.get_current_monitor();
+-        const workArea = new Rect(window.get_work_area_for_monitor(monitor));
++        const safeWorkArea = Util.safeWorkArea(window, monitor);
++        if (!safeWorkArea)
++            return;
++
++        const workArea = new Rect(safeWorkArea);
+         // This factor is used in combination with the smallestWindow to
+         // determine the final size of the grabbed window. Use half of the size
+         // factor, if we are at the screen edges. The cases for the bottom and
+diff --git a/src/extension/resizeHandler.js b/src/extension/resizeHandler.js
+index 559e8f6..a0817d0 100644
+--- a/src/extension/resizeHandler.js
++++ b/src/extension/resizeHandler.js
+@@ -301,6 +301,13 @@ export default class TilingResizeHandler {
+             return;
+ 
+         const monitor = window.get_monitor();
++        const workArea = Util.safeWorkArea(window, monitor);
++        if (!workArea) {
++            this._preGrabRects.clear();
++            this._resizeOps.clear();
++            return;
++        }
++
+         const screenTopGap = Util.useIndividualGaps(monitor)
+             ? Util.getScaledGap('screen-top-gap', monitor)
+             : Util.getScaledGap('single-screen-gap', monitor);
+@@ -308,7 +315,6 @@ export default class TilingResizeHandler {
+             ? Util.getScaledGap('screen-left-gap', monitor)
+             : Util.getScaledGap('single-screen-gap', monitor);
+         const windowGap = Util.getScaledGap('window-gap', monitor);
+-        const workArea = window.get_work_area_for_monitor(monitor);
+ 
+         // First calculate the new tiledRect for window:
+         // The new x / y coord for the window's tiledRect can be calculated by
+diff --git a/src/extension/tilingWindowManager.js b/src/extension/tilingWindowManager.js
+index 98f8fe7..ac78255 100644
+--- a/src/extension/tilingWindowManager.js
++++ b/src/extension/tilingWindowManager.js
+@@ -161,6 +161,16 @@ export class TilingWindowManager {
+         if (!window || window.is_skip_taskbar())
+             return;
+ 
++        const monitor = monitorNr ?? window.get_monitor();
++        // Not Util.safeWorkArea's fallback: a stale monitorNr also reaches
++        // move_to_monitor and addGaps below, so a tile aimed at a monitor
++        // that has gone is dropped rather than moved to another one. Checked
++        // before the unmaximize and untile below, so a dropped tile leaves
++        // the window as it was.
++        if (!Number.isInteger(monitor) || monitor < 0 ||
++            monitor >= global.display.get_n_monitors())
++            return;
++
+         const wasTiled = window.isTiled;
+         const wasMaximized = window.maximizedHorizontally || window.maximizedVertically;
+ 
+@@ -188,7 +198,6 @@ export class TilingWindowManager {
+             window.raise_and_make_recent();
+ 
+         const oldRect = new Rect(window.get_frame_rect());
+-        const monitor = monitorNr ?? window.get_monitor();
+         const workArea = new Rect(window.get_work_area_for_monitor(monitor));
+         const maximize = newRect.equal(workArea);
+ 
+@@ -1469,7 +1478,10 @@ export class TilingWindowManager {
+             return;
+ 
+         if (this.isMaximized(window)) {
+-            const wA = window.get_work_area_for_monitor(window.get_monitor());
++            const wA = Util.safeWorkArea(window, window.get_monitor());
++            if (!wA)
++                return;
++
+             const workArea = new Rect(wA);
+             if (workArea.equal(window.tiledRect))
+                 return;
+diff --git a/src/extension/utility.js b/src/extension/utility.js
+index d0d1836..c59d6c1 100644
+--- a/src/extension/utility.js
++++ b/src/extension/utility.js
+@@ -265,6 +265,28 @@ export class Util {
+             window.maximize(flags);
+     }
+ 
++    /**
++     * Meta.Window.get_work_area_for_monitor() aborts gnome-shell (a fatal
++     * g_assert in Mutter) for a monitor index Mutter no longer has, which
++     * happens when a monitor is unplugged, switched off or re-laid-out while
++     * a grab or a tile is in flight. Mutter's own monitor count is used
++     * because Main.layoutManager.monitors can lag behind it.
++     *
++     * @param {Meta.Window} window a Meta.Window.
++     * @param {number} monitorIdx the monitor to get the work area of.
++     * @returns {Mtk.Rectangle|null} the work area of `monitorIdx`, else of the
++     *      window's own monitor, or null if neither exists anymore.
++     */
++    static safeWorkArea(window, monitorIdx) {
++        const nMonitors = global.display.get_n_monitors();
++        const isValid = idx => Number.isInteger(idx) && idx >= 0 && idx < nMonitors;
++        if (isValid(monitorIdx))
++            return window.get_work_area_for_monitor(monitorIdx);
++
++        const ownIdx = window.get_monitor();
++        return isValid(ownIdx) ? window.get_work_area_for_monitor(ownIdx) : null;
++    }
++
+     /**
+      * @param {number|null} monitorNr determines which monitor the layout scales
+      *      to. Sometimes we want the monitor of the pointer (when using dnd) and

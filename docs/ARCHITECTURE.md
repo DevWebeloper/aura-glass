@@ -396,6 +396,8 @@ changes neither.
   `custom-osd-gnome50.patch`. Copyous gets two small in-place fixes and
   `copyous-lazy-previews.patch` (`patch_copyous_extension`). Wiggly gets
   `wiggly-follow-cursor.patch` on its EGO download (`patch_wiggly_extension`).
+  Tiling Assistant gets `tiling-assistant-monitor-guard.patch` on its EGO
+  download (`patch_tiling_assistant_extension`).
   Status Tray gets its default icon effect and its theme lookup edited in place
   (`patch_status_tray_extension`, `patch_status_tray_icon_lookup`).
 - `bin/aura-glass-ext` exposes the catalogue one UUID at a time

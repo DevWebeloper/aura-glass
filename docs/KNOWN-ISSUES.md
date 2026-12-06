@@ -64,6 +64,7 @@ When you fix one, move it to the bottom section with the commit that fixed it.
 | [KI-48](#ki-48) | Low | **Fixed** | Blur corners did not match the painted corners on the switchers, resize popup, GTK app menus and input-method popup |
 | [KI-49](#ki-49) | Medium | **Fixed** (`feature/save-look`, needs a live check) | `--reset` forgot only some choices, and three settings stayed live at their old value |
 | [KI-50](#ki-50) | High | **Fixed** (`feature/save-look`) | A retune that changed icons, cursor or font made GNOME Shell restart every extension, and could take the session down |
+| [KI-51](#ki-51) | High | **Fixed** (uncommitted, needs a live check) | Tiling Assistant 56 aborts GNOME Shell when a monitor is unplugged, switched off or re-laid-out during a drag, resize or tile |
 
 ---
 
@@ -1490,6 +1491,42 @@ Checked on the maintainer's desktop on 2026-12-04 (GNOME Shell
 51.2): an accent change, `--undo-look` twice and `--load-look` gave four `dconf
 compile` runs, no `WritabilityNotify` and a slowest shell ping of 14 ms. Only the
 Helper reloaded, once, because its installed copy differed from the repo's.
+
+---
+
+## KI-51
+
+**Tiling Assistant aborts GNOME Shell when a monitor goes away** (fixed;
+2026-12-07)
+
+**Symptom.** Unplugging a monitor, turning one off (DPMS) or changing the
+layout while a window is being dragged, resized or tiled killed gnome-shell with
+SIGABRT, taking the whole session down. Tiling Assistant 56 is the newest
+release; upstream has it open as issues #416 and #440 (ubuntu/Tiling-Assistant).
+
+**Root cause.** Tiling Assistant keeps a monitor index (`this._monitorNr` in the
+move handler, `window.get_monitor()` read after the grab) and passes it to
+`Meta.Window.get_work_area_for_monitor()`. For an index Mutter no longer has,
+that call is a fatal `g_assert`, not a warning. Five calls in v56 take a window:
+`moveHandler.js:543` and `:798`, `resizeHandler.js:311`,
+`tilingWindowManager.js:192` and `:1472`. The calls on a
+`Meta.Workspace` (`activeWs.get_work_area_for_monitor`) are not covered.
+
+**Fix.** `patches/tiling-assistant-monitor-guard.patch` adds `Util.safeWorkArea()`
+to `utility.js` and routes four of the window calls through it. An index outside
+`0..global.display.get_n_monitors()` falls back to the window's own monitor, and
+returns null if that is gone too; each caller then returns without doing its
+operation (the resize handler also clears its two maps). `tile()` checks the
+index itself and drops the tile instead of falling back, because the same stale
+index also reaches `move_to_monitor` and the gap maths. The count is Mutter's
+own: `Main.layoutManager.monitors` can lag behind it. `patch_tiling_assistant_extension`
+applies it to the EGO download in the way `patch_wiggly_extension` does, so an
+upstream change skips it with a warning.
+
+**Verify.** Drag, tile and resize a window while unplugging a monitor or
+turning it off: `coredumpctl list gnome-shell` shows no new SIGABRT. Checked
+off the desktop only: the patch applies to a fresh v56 download, reverses
+cleanly, and every changed file passes `node --check`.
 
 ---
 
