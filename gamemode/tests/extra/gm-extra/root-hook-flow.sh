@@ -5,7 +5,8 @@
 #   R3  the leftover game-mode-switch flag: removed when GNOME is alive, kept when gone
 #   R4  the launcher's watcher thaws when the screen shows anything but the game
 #   R5  freezer: aura-glass / joydesk / game-mode autostart scopes are never frozen
-#   R6  steamos-session-select logs an argument it does not know
+#   R6  steamos-session-select logs an argument it does not know; "plasma" swaps
+#       to GNOME through combo.py --swap and closes Steam only when that fails
 source "$(dirname "${BASH_SOURCE[0]}")/../gm-tests/common.sh"
 P=0; F=0
 chk() { # name 'condition' [detail]
@@ -112,6 +113,17 @@ chk "R6b ... logged to report.txt" 'grep -q "steamos-session-select: unknown arg
 chk "R6c ... and to the journal (logger -t game-mode-keep-apps)" 'grep -q "logger -t game-mode-keep-apps -- steamos-session-select: unknown argument" $LOG' "$(grep logger $LOG)"
 : >$RT/report.txt; run6 gamescope; run6 persistent
 chk "R6d known no-op arguments log nothing" '[ ! -s $RT/report.txt ]' "$(cat $RT/report.txt)"
+# Switch to Desktop: a stub combo.py exits with $GM_SWAP_RC; python3 is not in the allow-list.
+mkdir -p $FR/pybin $FR/home/$GM_USER/.local/share/game-mode-keep-apps
+printf '#!/bin/bash\nexec /usr/bin/python3 "$@"\n' >$FR/pybin/python3; chmod +x $FR/pybin/python3
+printf 'import os, sys\nsys.exit(int(os.environ["GM_SWAP_RC"]) if sys.argv[1:] == ["--swap"] else 99)\n' >$FR/home/$GM_USER/.local/share/game-mode-keep-apps/combo.py
+run6s() { (cd $FR && renv env GM_SWAP_RC=$1 PATH="$LIB/bin:$FR/pybin:$STUBS:$ALLOW" bash $LIB/bin/steamos-session-select plasma); }
+: >$RT/report.txt; : >$LOG; run6s 0; rc=$?
+chk "R6e plasma, swap rc 0: exit 0, reported, Steam not closed, no leave flag" '[ $rc = 0 ] && grep -q "switched to GNOME, game keeps running" $RT/report.txt && ! grep -q " steam " $LOG && [ ! -e $RT/leave-requested ]' "rc=$rc $(cat $RT/report.txt) $(cat $LOG)"
+: >$LOG; run6s 3; rc=$?
+chk "R6f plasma, swap rc 3 (game mode not running): exit 0, falls back to closing Steam" '[ $rc = 0 ] && [ -e $RT/leave-requested ] && wf $LOG " steam -shutdown"' "rc=$rc $(cat $LOG)"
+rm -f $RT/leave-requested $FR/home/$GM_USER/.local/share/game-mode-keep-apps/combo.py; : >$LOG; run6s 0; rc=$?
+chk "R6g plasma, no combo.py: falls back to closing Steam" '[ $rc = 0 ] && [ -e $RT/leave-requested ] && wf $LOG " steam -shutdown"' "rc=$rc $(cat $LOG)"
 
 echo "root-hook-flow: $P passed, $F failed"
 [ "$F" = 0 ]

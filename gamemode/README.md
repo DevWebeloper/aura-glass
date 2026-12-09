@@ -54,7 +54,7 @@ backups back.
 | `lib/root-hook` | `/usr/local/lib/game-mode-keep-apps/` | Runs as root before start and after stop. **Start:** finds your GNOME session and turns the disk swap on. **Stop:** thaws your apps, switches the screen back to GNOME, ends the tty3 session, restores the desktop power profile, then turns the disk swap off in a background unit (`game-mode-keep-apps-swapoff`, one retry after 2 minutes). On reboot or power off it skips the waits and the swapoff. |
 | `lib/launcher` | same | Runs in the tty3 session. It switches the screen to tty3 and starts gamescope + Steam (gamepad UI) + mangoapp. It pauses the apps once tty3 is showing. If anything un-pauses them, it pauses them again. If you switch to GNOME by hand, it un-pauses them. |
 | `lib/freezer` | same | Pauses (`freeze`) and un-pauses (`thaw`) the apps. Moves their memory to swap. Logs a report with RAM and VRAM numbers before and after. `freezer list` shows what it would pause, without pausing anything. |
-| `lib/bin/steamos-session-select` | same | Steam calls this for "Switch to Desktop". It closes Steam, which ends game mode. The stock version asks for a password and hangs. |
+| `lib/bin/steamos-session-select` | same | Steam calls this for "Switch to Desktop". It does the same as the controller View+Menu hold: GNOME comes to the screen and Steam keeps running (it asks `combo.py --swap`; if that is missing or fails it closes Steam, which ends game mode). The stock version asks for a password and hangs. |
 | (created) | `/swap/game-mode.swapfile` | 32 GB swapfile with priority 200 (zram stays at 100). It's on only during game mode and isn't in fstab. It lives in its own btrfs subvolume, so snapper snapshots skip it. |
 
 ### What gets paused
@@ -81,9 +81,10 @@ swap. That's a best effort, and they keep running.
 3. Run `bash ~/.local/share/game-mode-keep-apps/check.sh`. It should end with
    "All checks passed". Any FAIL line tells you what's missing.
 4. Press the Game Mode button. In 5 to 15 seconds the screen should show Steam.
-5. In Steam, use **Power → Switch to Desktop**. GNOME should come back within
-   about 10 seconds, with your apps where they were. Apps can be slow for a
-   few seconds while they load back from swap.
+5. In Steam, use **Power → Switch to Desktop**. GNOME should come to the screen
+   within a few seconds, with your apps where they were, and Steam keeps
+   running. To end game mode, use the game mode button in GNOME's Quick
+   Settings. Apps can be slow for a few seconds while they load back from swap.
 6. Wait about a minute, then run `check.sh` again. The swapfile should be off
    (or "turning off in the background"), and nothing should be frozen.
 7. When you are done testing, close the tty4 test login (the text login from
