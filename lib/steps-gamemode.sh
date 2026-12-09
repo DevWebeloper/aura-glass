@@ -46,10 +46,24 @@ game_mode_tree_hash() {
 }
 
 # Whether the root part has to run: the launcher is missing, or what it was
-# installed from is not what gamemode/ holds now.
+# installed from is not what gamemode/ holds now. The stamp is only written when
+# Aura Glass ran root itself, so a root install the user ran by hand (the command
+# printed when no sudo or pkexec works) would leave it due for ever. The add-on's
+# own --files-only compare settles that without root: when every installed file is
+# the staged copy, the stamp is written and nothing is due. The compare runs from
+# the repository's gamemode/ folder, which is what the user copy is refreshed
+# from, so it is right before the refresh too and in a dry run.
 game_mode_keep_apps_root_due() {
-    [ ! -e "$GAME_MODE_ADDON_LAUNCHER" ] \
-        || [ "$(cat "$CONF_DIR/game-mode-keep-apps-ref" 2>/dev/null || true)" != "$(game_mode_tree_hash)" ]
+    local hash
+    [ -e "$GAME_MODE_ADDON_LAUNCHER" ] || return 0
+    hash="$(game_mode_tree_hash)" || return 0
+    [ "$(cat "$CONF_DIR/game-mode-keep-apps-ref" 2>/dev/null || true)" != "$hash" ] || return 1
+    bash "$REPO_ROOT/gamemode/check.sh" --files-only >/dev/null 2>&1 || return 0
+    if remembering; then
+        { mkdir -p "$CONF_DIR" && printf '%s\n' "$hash" > "$CONF_DIR/game-mode-keep-apps-ref"; } \
+            || warn "game mode add-on: could not write its stamp, so the next run checks its files again"
+    fi
+    return 1
 }
 
 # The add-on's own gate, which needs no root and writes nothing: prints "ok" or

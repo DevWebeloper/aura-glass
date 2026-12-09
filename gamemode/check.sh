@@ -20,6 +20,39 @@ info() { printf 'INFO  %s\n' "$*"; }
 # Worth a look, but not a failure of the install: does not change the exit code.
 warn() { printf 'WARN  %s\n' "$*"; }
 
+# The installed files and the staged copies they come from. The three files that
+# name the desktop user are staged with @USER@ @UID@ @HOME@; they are filled in
+# for this user, as install.sh does.
+STAGED_PAIRS=()
+for f in launcher root-hook freezer bin/steamos-session-select; do STAGED_PAIRS+=("$HERE/files/lib/$f|$LIB/$f"); done
+STAGED_PAIRS+=("$HERE/files/game-mode-keep-apps.service|/etc/systemd/system/$UNIT"
+               "$HERE/files/50-game-mode-keep-apps.rules|$RULE"
+               "$HERE/files/switch-to-gamescope|$BIN/switch-to-gamescope")
+staged_matches() { # staged installed
+    sed -e "s#@USER@#$(id -un)#g" -e "s#@UID@#$(id -u)#g" -e "s#@HOME@#$HOME#g" -- "$1" | cmp -s - "$2"
+}
+
+# --files-only: only the "installed == staged" compare below, for Aura Glass to
+# tell, after a root install run by hand, that the files are the current ones.
+# It needs no root: exit 0 when every file this user can read matches its staged
+# copy, 1 on the first that differs or is missing from a folder this user can
+# read. A file in a folder this user cannot read (the polkit rule) is not judged.
+if [ "${1:-}" = --files-only ]; then
+    for pair in "${STAGED_PAIRS[@]}"; do
+        staged="${pair%%|*}" installed="${pair#*|}"
+        [ -r "$staged" ] || continue
+        if [ ! -e "$installed" ]; then
+            [ -r "${installed%/*}" ] && [ -x "${installed%/*}" ] || continue
+            echo "files differ: $installed is missing"
+            exit 1
+        fi
+        [ -r "$installed" ] || continue
+        staged_matches "$staged" "$installed" || { echo "files differ: $installed is not the staged copy"; exit 1; }
+    done
+    echo "installed files match the staged copies"
+    exit 0
+fi
+
 [ -d /usr/local/lib/game-mode-keep-apps ] || echo "NOTE  not installed yet: ./install.sh --game-mode-keep-apps in the Aura Glass folder, or sudo bash $HERE/install.sh (until then most lines FAIL)"
 
 # --- CachyOS gate: the same three checks install.sh makes before it changes anything
@@ -154,23 +187,19 @@ for g in getty@tty3.service autovt@tty3.service; do
         && info "$g shows a login prompt on tty3 (fine: game mode stops it when it starts)"
 done
 
-# --- installed == staged. A difference means install.sh was not re-run after an
-# edit here (or the other way round). Only files this user can read are compared.
-# The three files that name the desktop user are staged with @USER@ @UID@ @HOME@;
-# they are filled in for this user, as install.sh does.
+# --- installed == staged (STAGED_PAIRS, at the top). A difference means
+# install.sh was not re-run after an edit here (or the other way round). Only
+# files this user can read are compared.
 cmp_staged() { # staged installed
     [ -r "$2" ] || return 0
     [ -r "$1" ] || return 0
-    if sed -e "s#@USER@#$(id -un)#g" -e "s#@UID@#$(id -u)#g" -e "s#@HOME@#$HOME#g" -- "$1" | cmp -s - "$2"; then
+    if staged_matches "$1" "$2"; then
         pass "$2 is the staged copy"
     else
         warn "$2 differs from the staged $1 (re-run install.sh?)"
     fi
 }
-for f in launcher root-hook freezer bin/steamos-session-select; do cmp_staged "$HERE/files/lib/$f" "$LIB/$f"; done
-cmp_staged "$HERE/files/game-mode-keep-apps.service" "/etc/systemd/system/$UNIT"
-cmp_staged "$HERE/files/50-game-mode-keep-apps.rules" "$RULE"
-cmp_staged "$HERE/files/switch-to-gamescope" "$BIN/switch-to-gamescope"
+for pair in "${STAGED_PAIRS[@]}"; do cmp_staged "${pair%%|*}" "${pair#*|}"; done
 
 # --- the desktop side
 # The D-Bus keeper: without its drop-in a GNOME logout (End GNOME) would restart
