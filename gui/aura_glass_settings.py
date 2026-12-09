@@ -2809,9 +2809,14 @@ def installed_commit(repo, ref="HEAD"):
     """The newest commit at or before ref that counts as a version: one that
     touches something installed and is not maintenance, or a release tag. A
     checkout on a docs-only commit past it is that version, so it is the one
-    marked Installed."""
-    meaningful = (counted_commits(repo, "--max-count=5000", ref)
-                  or [None])[0]
+    marked Installed.
+
+    It walks the first-parent line, as the Releases list does: a merge counts
+    as the one commit that brought its branch in. Without that, a checkout on a
+    merge resolved to the branch commit inside it, which is not a row in the
+    list, so the newest row offered Install over the version already there."""
+    meaningful = (counted_commits(repo, "--first-parent", "--max-count=5000",
+                                  ref) or [None])[0]
     tag = git_out(repo, "describe", "--tags", "--abbrev=0", "--match",
                   "v[0-9]*", ref)
     release = git_out(repo, "rev-parse", "-q", "--verify",
