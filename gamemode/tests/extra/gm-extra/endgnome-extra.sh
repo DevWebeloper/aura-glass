@@ -79,6 +79,7 @@ S="$STATE"
 echo "$*" >>"$S/quit.log"
 [ -e "${XDG_RUNTIME_DIR:-/nonexistent}/game-mode-switch" ] && echo yes >"$S/flag_at_quit"
 [ -e "$S/game_vanishes" ] && touch "$S/activate_fail_$GAME_ID"
+[ -e "$S/login_during_quit" ] && touch "${XDG_RUNTIME_DIR}/game-mode-keep-apps/login-requested"
 touch "$S/quit_called"
 exit "$(cat "$S/quit_rc" 2>/dev/null || echo 0)"
 EOF
@@ -204,21 +205,30 @@ check "game put back" report_has "GNOME ended; back to the game"
 check "not reported as stuck" bash -c "! grep -q 'did not end' '$REPORT'"
 end
 
-start "j4b login-requested older than the pull-back loop is ignored"
+start "j4b login-requested older than the End GNOME start is ignored"
 setup j4b; echo 0 >"$STATE/zenity_rc"; touch -d '-1 hour' "$RT/login-requested"
 run_it
 check "rc 0" [ "$RC" -eq 0 ]
 check "game put back" report_has "GNOME ended; back to the game"
-check "loop file cleaned up" absent "$RT/.pullback-start"
+check "start mark cleaned up" absent "$RT/.endgnome-start"
 end
 
-start "j4c login-requested newer than the loop start stops the pull-back"
+start "j4c login-requested newer than the End GNOME start stops the pull-back"
 setup j4c; echo 0 >"$STATE/zenity_rc"; echo 99 >"$STATE/active"; touch -d '+1 hour' "$RT/login-requested"
 run_it
 check "rc 0" [ "$RC" -eq 0 ]
 check "logged, game not put back" report_has "the login screen was asked for, not putting the game back (activated 0x)"
 check "game never activated" bash -c "! grep -q '^$GAME\$' '$STATE/activate.log'"
-check "loop file cleaned up" absent "$RT/.pullback-start"
+check "start mark cleaned up" absent "$RT/.endgnome-start"
+end
+
+start "j4d login-requested touched during the logout wait (older than the loop, newer than End GNOME) stops the pull-back"
+setup j4d; echo 0 >"$STATE/zenity_rc"; echo 99 >"$STATE/active"; touch "$STATE/login_during_quit"
+run_it
+check "rc 0" [ "$RC" -eq 0 ]
+check "logged, game not put back" report_has "the login screen was asked for, not putting the game back (activated 0x)"
+check "game never activated" bash -c "! grep -q '^$GAME\$' '$STATE/activate.log'"
+check "start mark cleaned up" absent "$RT/.endgnome-start"
 end
 
 start "j5 game session id vanished while waiting (activate fails)"

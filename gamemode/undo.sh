@@ -29,6 +29,15 @@ if [ ! -f "$MANIFEST" ]; then
     exit 0
 fi
 
+# Refused while game mode runs, like install.sh's gate: stopping the unit here would
+# close Steam and the game (and the apps game mode froze) with no warning, for
+# example when the settings app's toggle turns the add-on off mid-game.
+case "$(systemctl is-active "$UNIT" 2>/dev/null)" in
+    active | activating | deactivating)
+        echo "Cannot undo: game mode is running; end it first (return to the desktop), then run undo again. Nothing was changed." >&2
+        exit 1 ;;
+esac
+
 # The controller combo is a user service of the desktop user; undo runs as root.
 # Removing its unit is all the "End GNOME" long hold needs: end-gnome.sh is just
 # a file next to combo.py, with no unit or install step of its own.
@@ -53,15 +62,9 @@ else
     echo "   note: no desktop user found (${COMBO_USER:-none known}); skipping the user's game-mode-combo.service. Everything else is restored." >&2
 fi
 
-echo "== 1/4 Stopping game mode if it is running"
-case "$(systemctl is-active "$UNIT" 2>/dev/null)" in
-    active | activating | deactivating)
-        systemctl stop "$UNIT" || true
-        echo "   stopped" ;;
-    *) echo "   not running" ;;
-esac
+echo "== 1/4 Game mode is not running"
 systemctl reset-failed "$UNIT" 2>/dev/null || true
-# Stopping game mode starts a background swapoff; end it and do it here instead.
+# Ending game mode starts a background swapoff; end it and do it here instead.
 systemctl stop game-mode-keep-apps-swapoff.service 2>/dev/null || true
 if grep -q "^$SWAPFILE " /proc/swaps; then
     echo "   turning the disk swap off (may take a minute)"
@@ -130,12 +133,32 @@ elif [ -f "$VAR/created-swapfile" ]; then
 fi
 if [ "$SWAP_BUSY" = 0 ] && [ -f "$VAR/created-swap-subvolume" ]; then
     if [ -z "$(ls -A "$SWAPDIR" 2>/dev/null)" ]; then
-        btrfs subvolume delete "$SWAPDIR" >/dev/null
-        echo "   removed subvolume $SWAPDIR"
+        # Not fatal: the files are already restored and removed, so exiting here
+        # would leave a half undone add-on that the next run mistakes for installed.
+        # The marker stays so the subvolume is still known as ours.
+        if btrfs subvolume delete "$SWAPDIR" >/dev/null; then
+            echo "   removed subvolume $SWAPDIR"
+            rm -f "$VAR/created-swap-subvolume"
+        else
+            echo "   WARNING: could not delete the subvolume $SWAPDIR; remove it yourself:  sudo btrfs subvolume delete $SWAPDIR" >&2
+        fi
     else
         echo "   kept $SWAPDIR: it has other files in it"
+        rm -f "$VAR/created-swap-subvolume"
     fi
-    rm -f "$VAR/created-swap-subvolume"
+fi
+
+if [ "$SWAP_BUSY" = 1 ]; then
+    # Keep the manifest: a second undo (it restores and removes again, harmlessly)
+    # is then the way to finish, instead of "Nothing to undo" with the swapfile orphaned.
+    {
+        echo
+        echo "UNDO NOT COMPLETE: the swapfile is still on. Everything else is restored."
+        echo "Turn it off and run undo.sh again:  sudo swapoff $SWAPFILE && sudo bash $0"
+        echo "(or remove it by hand:  sudo swapoff $SWAPFILE && sudo rm $SWAPFILE && sudo btrfs subvolume delete $SWAPDIR)"
+        echo "$MANIFEST is kept."
+    } >&2
+    exit 1
 fi
 
 echo "== 4/4 Done"

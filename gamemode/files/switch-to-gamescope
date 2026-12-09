@@ -6,7 +6,9 @@
 #   GNOME stays logged in on tty2; game-mode-keep-apps.service starts a second
 #   login session on tty3 with gamescope + Steam and switches the screen there.
 #   GNOME's apps are paused (frozen) and their memory moved to a disk swapfile.
-#   Steam "Switch to Desktop" / Exit Steam / a crash brings GNOME back, apps
+#   Steam "Switch to Desktop" (or the controller's View+Menu hold) swaps the screen
+#   to GNOME and the game keeps running; Exit Steam, a crash, or the game mode
+#   button in GNOME's Quick Settings ends game mode and brings GNOME back, apps
 #   exactly where they were.
 #
 # Clicked while game mode already runs: it asks "Back to the game" (default) or

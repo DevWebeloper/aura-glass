@@ -122,6 +122,10 @@ run6s() { (cd $FR && renv env GM_SWAP_RC=$1 PATH="$LIB/bin:$FR/pybin:$STUBS:$ALL
 chk "R6e plasma, swap rc 0: exit 0, reported, Steam not closed, no leave flag" '[ $rc = 0 ] && grep -q "switched to GNOME, game keeps running" $RT/report.txt && ! grep -q " steam " $LOG && [ ! -e $RT/leave-requested ]' "rc=$rc $(cat $RT/report.txt) $(cat $LOG)"
 : >$LOG; run6s 3; rc=$?
 chk "R6f plasma, swap rc 3 (game mode not running): exit 0, falls back to closing Steam" '[ $rc = 0 ] && [ -e $RT/leave-requested ] && wf $LOG " steam -shutdown"' "rc=$rc $(cat $LOG)"
+rm -f $RT/leave-requested; : >$LOG; run6s 1; rc=$?
+chk "R6f2 plasma, swap rc 1 (failed): exit 0, falls back to closing Steam" '[ $rc = 0 ] && [ -e $RT/leave-requested ] && wf $LOG " steam -shutdown"' "rc=$rc $(cat $LOG)"
+rm -f $RT/leave-requested; : >$RT/report.txt; : >$LOG; run6s 124; rc=$?
+chk "R6f3 plasma, swap rc 124 (timeout): exit 0, Steam NOT closed, no leave flag, reported" '[ $rc = 0 ] && ! grep -q " steam " $LOG && [ ! -e $RT/leave-requested ] && grep -q "swap timed out" $RT/report.txt' "rc=$rc $(cat $RT/report.txt) $(cat $LOG)"
 rm -f $RT/leave-requested $FR/home/$GM_USER/.local/share/game-mode-keep-apps/combo.py; : >$LOG; run6s 0; rc=$?
 chk "R6g plasma, no combo.py: falls back to closing Steam" '[ $rc = 0 ] && [ -e $RT/leave-requested ] && wf $LOG " steam -shutdown"' "rc=$rc $(cat $LOG)"
 

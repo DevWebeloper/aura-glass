@@ -270,7 +270,11 @@ ok "all extension configs reset to their defaults"
 # Declined or failed, nothing is half removed: the root files, the controller
 # unit (skipped in the units step below) and the user copy all stay, and undo.sh
 # can be run again. With the root files already gone there is nothing to undo.
+# GAME_MODE_RETRY is set when the add-on stays after Aura Glass tried to take it
+# out: the memo and stamp then stay too, so the next run still knows Aura Glass
+# installed it and offers the removal again instead of calling it a hand install.
 GAME_MODE_KEPT=1
+GAME_MODE_RETRY=0
 if [ "$(cat "$CONF_DIR/game-mode-keep-apps" 2>/dev/null || true)" = 1 ] \
    || [ -e "$CONF_DIR/game-mode-keep-apps-ref" ]; then
     if [ ! -e "$GAME_MODE_ADDON_LAUNCHER" ]; then
@@ -280,6 +284,11 @@ if [ "$(cat "$CONF_DIR/game-mode-keep-apps" 2>/dev/null || true)" = 1 ] \
             remove_game_mode_user_copy
             ok "removed what Aura Glass put in $GAME_MODE_USER_DIR"
         fi
+    elif game_mode_running; then
+        # Undo stops the game, and with it Steam and whatever was open in it.
+        GAME_MODE_RETRY=1
+        step "Removing the game mode add-on"
+        warn "game mode is running; end it first, then run again — the add-on is kept"
     else
         step "Removing the game mode add-on"
         if confirm "Remove the game mode add-on (requires sudo)?" 1; then
@@ -288,12 +297,15 @@ if [ "$(cat "$CONF_DIR/game-mode-keep-apps" 2>/dev/null || true)" = 1 ] \
                 remove_game_mode_user_copy
                 ok "removed the game mode add-on"
             else
+                GAME_MODE_RETRY=1
                 warn "could not remove the game mode add-on — to retry: sudo bash $(game_mode_undo_script)"
             fi
         else
+            GAME_MODE_RETRY=1
             skip "game mode add-on kept"
         fi
     fi
+    [ "$GAME_MODE_KEPT" = 1 ] || remove_game_mode_user_state
 elif [ -e "$GAME_MODE_ADDON_LAUNCHER" ]; then
     step "Game mode add-on"
     skip "installed by hand, not by Aura Glass, so it is left alone — to remove it: sudo bash ~/.local/share/game-mode-keep-apps/undo.sh"
@@ -557,7 +569,6 @@ run rm -f "$CONF_DIR/bms-ref" "$CONF_DIR/bms-source" \
           "$CONF_DIR/osd-opacity" "$CONF_DIR/osd-tint" \
           "$CONF_DIR/window-menu" "$CONF_DIR/top-bar-icon" \
           "$CONF_DIR/game-mode-button" \
-          "$CONF_DIR/game-mode-keep-apps" "$CONF_DIR/game-mode-keep-apps-ref" \
           "$CONF_DIR/app-transparency" \
           "$CONF_DIR/app-opacity" \
           "$CONF_DIR/app-tint-color" \
@@ -589,6 +600,10 @@ run rm -f "$CONF_DIR/bms-ref" "$CONF_DIR/bms-source" \
           "$CONF_DIR/adaptive-performance/reason" \
           "$CONF_DIR/openbar-patch" "$CONF_DIR/custom-osd-patch" \
           "$CONF_DIR/accent" "$CONF_DIR/glass-mode"
+# The add-on's memo and stamp go only with the add-on (GAME_MODE_RETRY above).
+if [ "$GAME_MODE_RETRY" = 0 ]; then
+    run rm -f "$CONF_DIR/game-mode-keep-apps" "$CONF_DIR/game-mode-keep-apps-ref"
+fi
 # Which What's new list the settings app's window has been shown (gui/aura_glass_settings.py).
 run rm -f "$CONF_DIR/whats-new-seen"
 # The last full install's progress record and log (lib/progress.sh).

@@ -428,6 +428,7 @@ resolve_apply_plan() {
 
 # Stated once, because the full sequence, an update and an Apply all run these.
 run_update_part() {   # PART
+    local rc=0
     case "$1" in
         theme) install_theme ;;
         extensions) install_extensions ;;
@@ -447,7 +448,14 @@ run_update_part() {   # PART
         flatpak) flatpak_override ;;
         retired) remove_panel_blur_unit ;;
         adaptive) install_adaptive_performance ;;
-        gamemode) apply_game_mode_keep_apps ;;
+        gamemode)
+            # 2 is "deferred, nothing installed" (game mode running, root
+            # declined): no stamp, so the next update tries again, and no
+            # failure, since the add-on is an extra and the run goes on.
+            apply_game_mode_keep_apps || rc=$?
+            [ "$rc" != 2 ] || return 0
+            [ "$rc" = 0 ] || return "$rc"
+            ;;
         enable) enable_extensions ;;
         gdm)
             if [ "${WANT_GDM_MONITORS:-0}" = 1 ]; then

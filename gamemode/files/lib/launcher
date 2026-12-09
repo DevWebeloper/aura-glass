@@ -11,7 +11,7 @@
 #     apps and push their memory to swap (freezer)
 #  4. a watcher thaws the apps whenever GNOME is on screen (Ctrl+Alt+F2) and
 #     freezes them again when the game is back on screen
-#  5. when gamescope exits (Switch to Desktop, Exit Steam, crash): thaw, GNOME
+#  5. when gamescope exits (Exit Steam, crash, game mode ended from GNOME): thaw, GNOME
 #     back on screen; the unit's ExecStopPost (root) then does the rest.
 #
 # Never pushes anything into the user manager's environment

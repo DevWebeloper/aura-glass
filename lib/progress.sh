@@ -360,6 +360,16 @@ verify_install() {
         title="${title%% — *}"
         title="${title:-$u}"
         if [ ! -d "$EXT_DIR/$u" ] && [ ! -d "/usr/share/gnome-shell/extensions/$u" ]; then
+            # Joydesk is cloned from its own repository, and install_joydesk
+            # treats a missed fetch as a warning. A failed check would make the
+            # next --update run read the install as incomplete and fall back to
+            # a full one, for an extra.
+            if [ "$u" = "$JOYDESK_UUID" ]; then
+                verify_check warn Extensions "$title" \
+                    "$u is not installed — fetching it failed (see the Shell extensions step)" \
+                    "./install.sh"
+                continue
+            fi
             verify_check fail Extensions "$title" \
                 "$u is not installed — its download or build failed (see the Shell extensions step)" \
                 "./install.sh"

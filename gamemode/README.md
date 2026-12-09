@@ -28,10 +28,10 @@ music and chat in paused apps do not run until you come back.
 | What | Command |
 |---|---|
 | Install (normal way) | `./install.sh --game-mode-keep-apps` in the Aura Glass folder; it asks for your password once |
-| Install by hand | `sudo bash gamemode/install.sh [--user NAME]` in the Aura Glass folder. The user is `--user`, else the one who ran `sudo`. |
+| Install by hand | `sudo bash gamemode/install.sh [--user NAME]` in the Aura Glass folder. The user is `--user`, else the one who ran `sudo`. This gives the root part only: no controller combo and no copy in `~/.local/share/game-mode-keep-apps` (Aura Glass's `./install.sh --game-mode-keep-apps` makes those). Steam's "Switch to Desktop" then closes Steam, as before. |
 | Can this machine take it? (no sudo, changes nothing) | `bash gamemode/install.sh --check-only` prints `ok`, or why not (exit 0 or 3) |
-| Check (no sudo, changes nothing) | `bash ~/.local/share/game-mode-keep-apps/check.sh` |
-| Undo everything | `sudo bash ~/.local/share/game-mode-keep-apps/undo.sh` |
+| Check (no sudo, changes nothing) | `bash ~/.local/share/game-mode-keep-apps/check.sh` (after a hand install: `bash gamemode/check.sh` in the Aura Glass folder) |
+| Undo everything | `sudo bash ~/.local/share/game-mode-keep-apps/undo.sh` (after a hand install: `sudo bash gamemode/undo.sh`) |
 | Emergency stop (from any text console, no sudo) | `systemctl stop game-mode-keep-apps` |
 
 ## Files and where they go
@@ -55,6 +55,11 @@ backups back.
 | `lib/launcher` | same | Runs in the tty3 session. It switches the screen to tty3 and starts gamescope + Steam (gamepad UI) + mangoapp. It pauses the apps once tty3 is showing. If anything un-pauses them, it pauses them again. If you switch to GNOME by hand, it un-pauses them. |
 | `lib/freezer` | same | Pauses (`freeze`) and un-pauses (`thaw`) the apps. Moves their memory to swap. Logs a report with RAM and VRAM numbers before and after. `freezer list` shows what it would pause, without pausing anything. |
 | `lib/bin/steamos-session-select` | same | Steam calls this for "Switch to Desktop". It does the same as the controller View+Menu hold: GNOME comes to the screen and Steam keeps running (it asks `combo.py --swap`; if that is missing or fails it closes Steam, which ends game mode). The stock version asks for a password and hangs. |
+| `game-mode-sound` | `~/.local/bin/game-mode-sound` | The "Game mode sound" window: two choices (sound of the game on GNOME, sound of GNOME in game mode), saved in a user file the launcher and freezer read at every switch. |
+| `game-mode-sound.desktop` | `~/.local/share/applications/` | Its app-grid entry. |
+| `combo.py` | `~/.local/share/game-mode-keep-apps/` | The View + Menu controller combo (needs `python-evdev`); `combo.py --swap` is the same swap once, which `steamos-session-select` runs. Copied by Aura Glass, not by `install.sh`. |
+| `end-gnome.sh` | same | The long hold's "End GNOME?" prompt, started by `combo.py` as the user unit `game-mode-end-gnome`. |
+| `game-mode-combo.service` | `~/.config/systemd/user/` | Runs `combo.py` as a user service. |
 | (created) | `/swap/game-mode.swapfile` | 32 GB swapfile with priority 200 (zram stays at 100). It's on only during game mode and isn't in fstab. It lives in its own btrfs subvolume, so snapper snapshots skip it. |
 
 ### What gets paused
@@ -75,7 +80,8 @@ swap. That's a best effort, and they keep running.
 ## First test
 
 1. Install it once: `./install.sh --game-mode-keep-apps` in the Aura Glass folder
-   (or `sudo bash gamemode/install.sh`).
+   (or `sudo bash gamemode/install.sh` for the root part only; then use
+   `bash gamemode/check.sh` in step 3).
    Before this, `check.sh` shows many FAIL lines; that is expected.
 2. **Save your work in every app first.** This is a first test.
 3. Run `bash ~/.local/share/game-mode-keep-apps/check.sh`. It should end with
@@ -106,6 +112,7 @@ What `check.sh` reports (all read-only, no sudo). `PASS`/`FAIL` lines count;
 - Every installed file against its staged copy in `files/` (`WARN` when they differ).
 - `gnome-session-restart-dbus.service` loaded with `keep-for-game-mode.conf`, and
   `game-mode-combo.service` active (`WARN` when not).
+- `python-evdev` importable (`WARN` when not: the controller combo cannot run without it).
 - `WARN` "a text login is open on ttyN" for another text login of yours.
 - `WARN` for a leftover `game-mode-switch` flag while game mode is not running,
   and for the `game-mode-watch` test helper still running.
