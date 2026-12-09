@@ -277,7 +277,9 @@ GAME_MODE_KEPT=1
 GAME_MODE_RETRY=0
 if [ "$(cat "$CONF_DIR/game-mode-keep-apps" 2>/dev/null || true)" = 1 ] \
    || [ -e "$CONF_DIR/game-mode-keep-apps-ref" ]; then
-    if [ ! -e "$GAME_MODE_ADDON_LAUNCHER" ]; then
+    # undo-owed: an earlier undo failed after taking the launcher out, so undo
+    # is still due and the user copy that holds undo.sh must stay.
+    if [ ! -e "$GAME_MODE_ADDON_LAUNCHER" ] && [ ! -e "$GAME_MODE_STATE_DIR/undo-owed" ]; then
         GAME_MODE_KEPT=0
         if [ -d "$GAME_MODE_USER_DIR" ]; then
             step "Removing the game mode add-on's files"
@@ -298,6 +300,7 @@ if [ "$(cat "$CONF_DIR/game-mode-keep-apps" 2>/dev/null || true)" = 1 ] \
                 ok "removed the game mode add-on"
             else
                 GAME_MODE_RETRY=1
+                run mkdir -p "$GAME_MODE_STATE_DIR" && run touch "$GAME_MODE_STATE_DIR/undo-owed" || true
                 warn "could not remove the game mode add-on — to retry: sudo bash $(game_mode_undo_script)"
             fi
         else

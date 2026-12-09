@@ -416,15 +416,6 @@ install_joydesk() {
         return 1
     fi
 
-    # A distro or system-wide install counts as present, as for the extensions
-    # from extensions.gnome.org: a user copy beside it would shadow it and be
-    # rebuilt on every run. A user copy that already exists still gets the pin.
-    if [ ! -d "$EXT_DIR/$uuid" ] && [ -d "/usr/share/gnome-shell/extensions/$uuid" ] \
-       && ext_supports_shell "/usr/share/gnome-shell/extensions/$uuid" "$GNOME_MAJOR"; then
-        info "$uuid provided by the system — not installing a user copy"
-        return 0
-    fi
-
     # Same test as Blur My Shell's: the directory alone is not enough, because
     # a pin that moved has to reach a machine that already has the old build.
     if [ "${FORCE:-0}" != 1 ] && [ -f "$EXT_DIR/$uuid/metadata.json" ] \
@@ -532,9 +523,12 @@ install_extensions() {
             esac
         done
     fi
-    # A Joydesk the user put in $EXT_DIR from the Extensions page on a pack that
-    # does not list it (Minimal, custom) still has to receive a pin bump.
+    # A Joydesk Aura Glass put in $EXT_DIR from the Extensions page on a pack
+    # that does not list it (Minimal, custom) still has to receive a pin bump.
+    # Only one with the joydesk-ref memo: a copy made by hand (a dev checkout)
+    # is the user's, and Joydesk's installer would overwrite it.
     if [ "$joydesk_done" = 0 ] && [ -f "$EXT_DIR/$JOYDESK_UUID/metadata.json" ] \
+       && [ -s "$CONF_DIR/joydesk-ref" ] \
        && [ "$(cat "$CONF_DIR/joydesk-ref" 2>/dev/null || true)" != "$JOYDESK_REF" ]; then
         install_joydesk || true
     fi
