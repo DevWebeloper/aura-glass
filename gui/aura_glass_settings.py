@@ -708,7 +708,7 @@ SEARCH_INDEX = {
                   "capsule", "tab", "save", "load", "export", "import",
                   "undo", "look", "backup"],
     "game": ["gamescope", "gamepad", "game sound", "steam", "joydesk",
-             "controller", "paused apps"],
+             "controller", "paused apps", "keep apps", "combo"],
     "radius": ["corner", "rounding", "square", "rounded", "pill"],
     "apps": ["allow", "block", "per-app", "whitelist", "blacklist",
              "patterns", "wildcard", "window class",
@@ -822,6 +822,8 @@ FLAG_LABELS = {
     "--no-top-bar-icon": ("appearance", "Aura Glass icon in the top bar"),
     "--game-mode-button": ("game", "Enable game mode"),
     "--no-game-mode-button": ("game", "Enable game mode"),
+    "--game-mode-keep-apps": ("game", "Keep apps open in game mode (experimental)"),
+    "--no-game-mode-keep-apps": ("game", "Keep apps open in game mode (experimental)"),
     "--game-mode-game-sound": ("game", "Hear the game on GNOME"),
     "--no-game-mode-game-sound": ("game", "Hear the game on GNOME"),
     "--game-mode-desktop-sound": ("game", "Hear GNOME apps in game mode"),
@@ -849,6 +851,7 @@ PLAN_ACTIONS = {
     "maximized-blur": "the maximized window blur",
     "top-bar-icon": "the top bar icon",
     "game-mode-button": "the game mode button",
+    "game-mode-keep-apps": "keeping apps open in game mode",
     "game-mode-sound": "the game mode sound",
     "fullscreen-blur": "the fullscreen window blur",
     "osd-device-name": "the device name",
@@ -1376,9 +1379,10 @@ def game_mode_checks():
          "Automatic login is off" if way_back
          else "Automatic login is on. Turn it off in GNOME Settings, "
               "Users"),
-        ("Sound add-on", addon, False,
+        ("Keep-apps add-on", addon, False,
          "Installed" if addon
-         else "Optional. Needed only for the two sound choices"),
+         else "Optional. Needed to keep apps open and for the two sound "
+              "choices"),
     ]
 
 
@@ -3486,6 +3490,11 @@ class Settings:
                                  else game_mode_state() == "ready")
         # Off unless the add-on's sound file says on, as the add-on reads it.
         # There is no memo behind these: the file is the stored choice.
+        # The add-on's own root step is opt-in, so with no memo the installed
+        # launcher is the stored choice: a machine that has it reads on.
+        memo = read_memo("game-mode-keep-apps")
+        self.game_mode_keep_apps = (memo == "1" if memo
+                                    else os.path.exists(GAME_MODE_ADDON_LAUNCHER))
         self.game_sound_on_gnome = game_mode_sound_on("game-sound-on-gnome")
         self.gnome_sound_in_game = game_mode_sound_on("gnome-sound-in-game")
         # Top-level, and out of bounds is the shipped 40, as
@@ -3735,6 +3744,9 @@ class Settings:
         if self.game_mode_button != other.game_mode_button:
             args.append("--game-mode-button" if self.game_mode_button
                         else "--no-game-mode-button")
+        if self.game_mode_keep_apps != other.game_mode_keep_apps:
+            args.append("--game-mode-keep-apps" if self.game_mode_keep_apps
+                        else "--no-game-mode-keep-apps")
         if self.game_sound_on_gnome != other.game_sound_on_gnome:
             args.append("--game-mode-game-sound" if self.game_sound_on_gnome
                         else "--no-game-mode-game-sound")
@@ -6352,6 +6364,17 @@ class Window(Adw.ApplicationWindow):
         self._game_mode_button_row.connect("notify::active", self._on_changed,
                                            "game_mode_button")
         enable.add(self._game_mode_button_row)
+        # Not tied to the Enable switch: the add-on installs and removes on
+        # its own, and its root step asks for the password once.
+        self._game_mode_keep_apps_row = Adw.SwitchRow(
+            title="Keep apps open in game mode (experimental)",
+            subtitle="Experimental. CachyOS only. Asks for your password once. Hold \u2212 "
+                     "and + on a controller to switch.",
+            active=self._applied.game_mode_keep_apps)
+        self._game_mode_keep_apps_row.connect("notify::active",
+                                              self._on_changed,
+                                              "game_mode_keep_apps")
+        enable.add(self._game_mode_keep_apps_row)
         # The same question the Quick Settings button asks, from the Helper,
         # so the switch itself stays in one place. Live only once game mode
         # is applied on, since that is when the Helper offers it.
@@ -10222,6 +10245,7 @@ class Window(Adw.ApplicationWindow):
         s.window_menu = self._window_menu_row.get_active()
         s.top_bar_icon = self._top_bar_icon_row.get_active()
         s.game_mode_button = self._game_mode_button_row.get_active()
+        s.game_mode_keep_apps = self._game_mode_keep_apps_row.get_active()
         s.game_sound_on_gnome = self._game_sound_row.get_active()
         s.gnome_sound_in_game = self._desktop_sound_row.get_active()
         s.maximized_panel_brightness = int(round(
@@ -10521,6 +10545,8 @@ class Window(Adw.ApplicationWindow):
         self._window_menu_row.set_active(self._applied.window_menu)
         self._top_bar_icon_row.set_active(self._applied.top_bar_icon)
         self._game_mode_button_row.set_active(self._applied.game_mode_button)
+        self._game_mode_keep_apps_row.set_active(
+            self._applied.game_mode_keep_apps)
         self._game_sound_row.set_active(self._applied.game_sound_on_gnome)
         self._desktop_sound_row.set_active(self._applied.gnome_sound_in_game)
         self._update_game_mode_tab()

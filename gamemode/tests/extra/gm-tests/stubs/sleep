@@ -1,0 +1,7 @@
+#!/bin/bash
+S="${GM_ST:?}"; n="$(basename "$0")"
+log(){ printf "%s %s %s\n" "$(cat "$S/phase" 2>/dev/null)" "$n" "$*" >>"$GM_LOG"; }
+q(){ printf "%s %s %s\n" "$(cat "$S/phase" 2>/dev/null)" "$n" "$*" >>"$GM_LOG.q"; }
+unknown(){ log "UNKNOWN-VERB $*"; echo "stub $n: unknown $*" >&2; exit 99; }
+SL=/usr/bin/sleep
+a="${1:-0}"; case "$a" in *[!0-9.]*|"") a=0.02;; esac; exec /usr/bin/sleep "$(awk -v a="$a" 'BEGIN{print (a>0.02)?0.02:a}')"

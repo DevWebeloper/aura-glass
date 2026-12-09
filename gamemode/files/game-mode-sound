@@ -1,0 +1,27 @@
+#!/bin/bash
+# game-mode-keep-apps: the "Game mode sound" window. Two choices, stored in a
+# user file that the launcher and the freezer read at every switch (no sudo,
+# no restart; a missing file or line means off):
+#   game-sound-on-gnome  on GNOME, pause only the game-side processes that hold
+#                        the pad (Steam): the game keeps running and playing.
+#                        Off: the whole game side pauses, its sound parked.
+#   gnome-sound-in-game  in game mode, GNOME apps that are playing sound when
+#                        it starts are not frozen. Off: all listed apps freeze.
+set -uo pipefail
+CONF="${XDG_CONFIG_HOME:-$HOME/.config}/game-mode-keep-apps/sound"
+KEYS=(game-sound-on-gnome gnome-sound-in-game)
+is_on() { if grep -qx -- "$1=on" "$CONF" 2>/dev/null; then echo TRUE; else echo FALSE; fi; }
+
+pick="$(zenity --list --checklist --title="Game mode sound" \
+    --text="Tick what you want to hear. It applies from the next switch." \
+    --column=On --column=Key --column=Choice --hide-column=2 --print-column=2 \
+    --separator=" " --width=620 --height=280 \
+    "$(is_on game-sound-on-gnome)" game-sound-on-gnome \
+    "Hear the game on GNOME (the game keeps running; Steam gets no pad input)" \
+    "$(is_on gnome-sound-in-game)" gnome-sound-in-game \
+    "Hear GNOME apps in game mode (apps playing when you switch are not paused; Chrome is never paused)" 2>/dev/null)" || exit 0
+
+mkdir -p "$(dirname "$CONF")"
+for k in "${KEYS[@]}"; do
+    case " $pick " in *" $k "*) echo "$k=on" ;; *) echo "$k=off" ;; esac
+done >"$CONF.new" && mv -f -- "$CONF.new" "$CONF"

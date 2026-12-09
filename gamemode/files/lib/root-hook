@@ -1,0 +1,295 @@
+#!/bin/bash
+# game-mode-keep-apps root hook. Installed to /usr/local/lib/game-mode-keep-apps/root-hook.
+# Runs as root from game-mode-keep-apps.service:
+#   ExecStartPre=+root-hook start   find the live GNOME session, turn the disk swap on
+#   ExecStopPost=+root-hook stop    ALWAYS runs (also after a crash or a failed start):
+#                                   thaw -> GNOME back on screen -> end the game
+#                                   session -> desktop power profile -> disk swap off
+#                                   (in the background: game-mode-keep-apps-swapoff)
+#   root-hook swapoff               body of that background unit (one retry after 2 min)
+# Output goes to the journal: journalctl -u game-mode-keep-apps
+set -uo pipefail
+
+# The three lines below are filled in by install.sh (the desktop user it installs for).
+USER_NAME="@USER@"
+USER_ID=@UID@
+USER_HOME="@HOME@"
+GAME_TTY=tty3
+SWAPFILE=/swap/game-mode.swapfile
+# Above zram (priority 100), so reclaimed app memory goes to disk, not to RAM.
+SWAP_PRIO=200
+LIB=/usr/local/lib/game-mode-keep-apps
+STATE=/run/game-mode-keep-apps          # root-owned; the user can read, not write
+URT=/run/user/$USER_ID
+URS=$URT/game-mode-keep-apps            # the launcher's and freezer's runtime dir
+
+say() { echo "root-hook: $*"; }
+
+# Reboot or power off (for example from Steam's power menu while in game mode).
+# Then the stop must be quick: no waits, no swapoff (systemd-shutdown turns all
+# swap off at the very end anyway, and nothing will use the apps' memory again).
+shutting_down() {
+    [ "$(systemctl is-system-running 2>/dev/null)" = stopping ] && return 0
+    systemctl list-jobs --no-legend --plain 2>/dev/null | awk '
+        $2 ~ /^(shutdown|reboot|poweroff|halt|kexec|soft-reboot)\.target$/ && $3 == "start" { f = 1 }
+        END { exit !f }'
+}
+
+# Swap off, retried once after 2 minutes (swapoff fails when RAM can't take the
+# memory back yet). Runs inside game-mode-keep-apps-swapoff.service, a transient
+# unit: it conflicts with shutdown.target, so a reboot stops it (SIGTERM ends a
+# running swapoff) instead of waiting for it.
+swap_off() {
+    local try
+    for try in 1 2; do
+        grep -q "^$SWAPFILE " /proc/swaps || { say "disk swap is off"; return 0; }
+        if [ "$try" = 2 ]; then
+            say "swapoff failed; trying again in 2 min"
+            sleep 120
+            grep -q "^$SWAPFILE " /proc/swaps || { say "disk swap is off"; return 0; }
+        fi
+        say "turning disk swap off (reads swapped memory back; may take minutes)"
+        swapoff "$SWAPFILE" && { say "disk swap off"; return 0; }
+    done
+    say "swapoff failed twice; disk swap is still on (turn it off with: sudo swapoff $SWAPFILE)"
+    return 1
+}
+
+sprop() { loginctl show-session "$1" -p "$2" --value 2>/dev/null; }
+
+# Is session $1 "a GNOME session"? Type=wayland, Class=user, Remote=no, State
+# active or online, User = this uid, and not the game session $2. Never matched
+# on the PAM service (it is gdm-face or gdm-autologin depending on how the user
+# logged in). Parsed as key=value lines: loginctl does not keep the order of the
+# -p options. The same rule is in the launcher, combo.py and end-gnome.sh:
+# change them together.
+is_gnome_session() { # id game-id-or-empty
+    local id="$1" k v type="" class="" remote="" state="" user=""
+    [[ $id =~ ^[0-9a-z]+$ ]] && [ "$id" != "${2:-}" ] || return 1
+    while IFS='=' read -r k v; do
+        case "$k" in
+            Type) type="$v" ;;
+            Class) class="$v" ;;
+            Remote) remote="$v" ;;
+            State) state="$v" ;;
+            User) user="$v" ;;
+        esac
+    done < <(loginctl show-session "$id" -p Type -p Class -p Remote -p State -p User 2>/dev/null)
+    [ "$type" = wayland ] && [ "$class" = user ] && [ "$remote" = no ] \
+        && { [ "$state" = active ] || [ "$state" = online ]; } && [ "$user" = "$USER_ID" ]
+}
+
+# The user's GNOME session: the id recorded at start if it still is one, else
+# logind's "Display" session of the user if that is one, else nothing. Never a
+# guess by VT: GNOME is usually on tty2, but not always, and a stale id (GNOME
+# logged out and in again during game mode) must not send the screen to a dead
+# session.
+find_gnome_session() { # game-id-or-empty
+    local rec display
+    rec="$(cat "$STATE/gnome-session" 2>/dev/null)"
+    if [ -n "$rec" ] && is_gnome_session "$rec" "${1:-}"; then echo "$rec"; return 0; fi
+    display="$(loginctl show-user "$USER_NAME" -p Display --value 2>/dev/null)"
+    if [ -n "$display" ] && is_gnome_session "$display" "${1:-}"; then echo "$display"; return 0; fi
+    return 1
+}
+
+# The game session the launcher recorded, only if it really is one: a tty-type
+# "login" PAM session of the user on the game VT, and never the GNOME session.
+# (A refused start runs stop() too, and GNOME itself can sit on tty3 after the
+# old logout switch, so "any session of the user on tty3" is not good enough.)
+game_session() { # gnome-id
+    local id
+    # timeout: the file is in a user-writable dir; a FIFO there must not block the stop.
+    id="$(timeout 2 cat "$URS/game-session" 2>/dev/null)"
+    [[ $id =~ ^[0-9a-z]+$ ]] || return 1
+    [ "$id" != "${1:-}" ] || return 1
+    [ "$(sprop "$id" Name)" = "$USER_NAME" ] || return 1
+    [ "$(sprop "$id" TTY)" = "$GAME_TTY" ] || return 1
+    [ "$(sprop "$id" Type)" = tty ] || return 1
+    [ "$(sprop "$id" Service)" = login ] || return 1
+    echo "$id"
+}
+
+# Every logind session on the game VT (normally zero or one).
+sessions_on_game_tty() {
+    local id
+    while read -r id _; do
+        [ "$(sprop "$id" TTY)" = "$GAME_TTY" ] && echo "$id"
+    done < <(loginctl list-sessions --no-legend 2>/dev/null)
+}
+
+as_user() { # run a command as the user with its runtime dir and bus
+    timeout "${T:-30}" runuser -u "$USER_NAME" -- env \
+        XDG_RUNTIME_DIR="$URT" DBUS_SESSION_BUS_ADDRESS="unix:path=$URT/bus" \
+        HOME="$USER_HOME" "$@" </dev/null
+}
+
+start() {
+    mkdir -p "$STATE"
+    chmod 755 "$STATE"
+    # The user's dir: the polkit rule and the user's own tools expect to own it
+    # (root-written files in it would block the user's later writes).
+    rm -f "$STATE/gnome-session"
+    as_user rm -f "$URS/game-session" || true
+    echo starting >"$STATE/state"
+
+    local gnome id
+    if ! gnome="$(find_gnome_session)"; then
+        say "no live GNOME wayland session for $USER_NAME, not starting (switch script falls back)"
+        echo failed >"$STATE/state"
+        exit 1
+    fi
+    echo "$gnome" >"$STATE/gnome-session"
+    say "GNOME session is $gnome (VT $(sprop "$gnome" VTNr))"
+
+    # A background swapoff from the last game mode may still be reading memory
+    # back. Stop it: this run turns the swap on (or keeps it on) again.
+    systemctl stop game-mode-keep-apps-swapoff.service 2>/dev/null || true
+
+    # A closing leftover from an earlier run of ours may still sit on the VT.
+    for id in $(sessions_on_game_tty); do
+        if [ "$(sprop "$id" Name)" = "$USER_NAME" ] && [ "$(sprop "$id" State)" = closing ]; then
+            say "ending leftover session $id on $GAME_TTY"
+            loginctl terminate-session "$id" 2>/dev/null || true
+            sleep 1
+        else
+            say "session $id is open on $GAME_TTY, not starting"
+            echo failed >"$STATE/state"
+            exit 1
+        fi
+    done
+
+    # Disk swap: optional. Missing (for example after a snapper rollback of @,
+    # which leaves the nested /swap subvolume behind) only means apps stay in RAM.
+    if [ -f "$SWAPFILE" ]; then
+        if grep -q "^$SWAPFILE " /proc/swaps; then
+            say "disk swap already on"
+        elif swapon -p "$SWAP_PRIO" "$SWAPFILE"; then
+            say "disk swap on: $SWAPFILE priority $SWAP_PRIO"
+        else
+            say "swapon failed; apps will be frozen but stay in RAM/zram"
+        fi
+    else
+        say "no $SWAPFILE; apps will be frozen but stay in RAM/zram"
+    fi
+    echo started >"$STATE/state"
+}
+
+stop() {
+    mkdir -p "$STATE"
+    local gnome="" id vt n down=0 thaw_t=60
+    if shutting_down; then
+        down=1 thaw_t=20
+        say "system is shutting down: quick stop (no waits, disk swap left to shutdown)"
+    fi
+
+    # 1. Thaw FIRST, before GNOME is on screen again. "ended" first: a freezer
+    #    still running from the watcher then stops instead of freezing again.
+    #    Only over "running": before that no watcher existed, and the switch
+    #    script must keep seeing a failed start as a failed start.
+    #    Written AS THE USER, in one call that also does the test: $URS is the
+    #    user's, and a root-owned file there would not be writable by the user's
+    #    launcher or switch script afterwards.
+    T=5 as_user bash -c '[ "$(cat "$1" 2>/dev/null)" = running ] && echo ended >"$1"' _ "$URS/state" || true
+    say "thawing apps"
+    T=$thaw_t as_user "$LIB/freezer" thaw || say "freezer thaw returned $? (continuing)"
+
+    # 2. GNOME back on screen. The id came from start(); find_gnome_session
+    #    re-checks it (and the Display session) against the shared rule, never
+    #    the game session. The game session is validated first and passed in as
+    #    the one to exclude: the raw $URS/game-session file may name anything.
+    local rec_g game_id
+    rec_g="$(cat "$STATE/gnome-session" 2>/dev/null)"
+    game_id="$(game_session "$rec_g")" || game_id=""
+    gnome="$(find_gnome_session "$game_id")" || gnome=""
+    if [ -n "$gnome" ]; then
+        if loginctl activate "$gnome"; then
+            say "GNOME session $gnome active again"
+        else
+            vt="$(sprop "$gnome" VTNr)"
+            [ -n "$vt" ] && chvt "$vt" && say "switched to VT $vt"
+        fi
+    else
+        # Nothing else would switch the VT: the screen would stay black on tty3.
+        say "no GNOME session found to return to (it may have ended); switching to the login screen (VT 1)"
+        chvt 1 || say "chvt 1 failed"
+    fi
+
+    # 2b. A leftover "game-mode-switch" flag (made by end-gnome.sh before a GNOME
+    #     logout; it keeps the user D-Bus alive for Steam). If a GNOME session is
+    #     alive, no logout is pending any more (a session that is logging out is
+    #     "closing" and fails the shared rule), so the flag only does harm: the next
+    #     real logout would leave a stale bus. Removed as the user. If GNOME is
+    #     gone the flag stays: lock-on-autologin removes it at the next GNOME login,
+    #     and removing it earlier could let a still-running logout restart the bus.
+    if [ -n "$gnome" ]; then
+        T=5 as_user rm -f "$URT/game-mode-switch" || say "could not remove $URT/game-mode-switch"
+    elif [ -e "$URT/game-mode-switch" ]; then
+        say "no GNOME session alive: leaving $URT/game-mode-switch for the next login to remove"
+    fi
+
+    # 3. End the game session. With PAMName= the launcher was moved into the
+    #    session's own scope, so the unit's stop does not reach Steam/gamescope
+    #    children. Give them a moment to exit by themselves, then end the session.
+    local scope tasks
+    if id="$(game_session "$gnome")"; then
+        scope="$(sprop "$id" Scope)"
+        for n in $(seq 1 20); do      # up to 10 s for Steam to finish exiting
+            [ "$down" = 1 ] && break
+            tasks="$(systemctl show -p TasksCurrent --value "$scope" 2>/dev/null)"
+            [[ $tasks =~ ^[0-9]+$ ]] && [ "$tasks" -gt 0 ] || break
+            sleep 0.5
+        done
+        say "ending game session $id ($scope, ${tasks:-?} tasks left)"
+        loginctl terminate-session "$id" 2>/dev/null || true
+    else
+        say "no recorded game session to end (start was refused, or it already ended)"
+    fi
+    T=5 as_user rm -f "$URS/game-session" || true
+
+    # Thaw once more: ending the session killed any freezer the watcher left behind.
+    T=$thaw_t as_user "$LIB/freezer" thaw || say "second freezer thaw returned $? (continuing)"
+
+    # 4. Desktop power profile (quiet, turbo off), like a fresh GNOME login.
+    #    Only after gamescope is gone: the handler skips while pgrep finds it.
+    [ "$down" = 1 ] || for n in $(seq 1 10); do pgrep -u "$USER_ID" -x gamescope >/dev/null || break; sleep 0.5; done
+    # alienware-session-handler is an optional per-machine hook: skipped when absent.
+    if [ "$down" = 0 ] && [ -x "$USER_HOME/.local/bin/alienware-session-handler" ]; then
+        T=20 as_user "$USER_HOME/.local/bin/alienware-session-handler" login-desktop \
+            || say "alienware-session-handler login-desktop returned $?"
+    fi
+
+    # 5. Disk swap off LAST, with GNOME already visible. This reads the apps'
+    #    memory back into RAM and can take minutes; apps work meanwhile. It runs
+    #    in a background unit, so this stop ends now and a reboot later never
+    #    waits on it. Skipped when shutting down (systemd-shutdown does it).
+    #    Checked again here: a reboot may have been asked for during the steps above.
+    [ "$down" = 0 ] && shutting_down && down=1
+    if [ "$down" = 1 ]; then
+        say "shutting down: disk swap left on (turned off at final shutdown)"
+    elif grep -q "^$SWAPFILE " /proc/swaps; then
+        systemctl reset-failed game-mode-keep-apps-swapoff.service 2>/dev/null || true
+        if systemctl is-active -q game-mode-keep-apps-swapoff.service 2>/dev/null; then
+            say "a background swapoff is already running (game-mode-keep-apps-swapoff)"
+        elif systemd-run --quiet --collect --unit=game-mode-keep-apps-swapoff \
+            -p TimeoutStopSec=10s -- "$LIB/root-hook" swapoff; then
+            say "disk swap is being turned off in the background (journalctl -u game-mode-keep-apps-swapoff)"
+        elif shutting_down; then
+            # systemd refuses new units once shutdown has begun.
+            say "shutting down: disk swap left on (turned off at final shutdown)"
+        else
+            say "could not start the background swapoff; turning swap off here"
+            swapoff "$SWAPFILE" && say "disk swap off" || say "swapoff failed; disk swap is still on"
+        fi
+    fi
+
+    echo ended >"$STATE/state"
+    rm -f "$STATE/gnome-session"
+}
+
+case "${1:-}" in
+    start) start ;;
+    stop) stop ;;
+    swapoff) swap_off ;;
+    *) echo "usage: root-hook start|stop|swapoff" >&2; exit 2 ;;
+esac

@@ -1,0 +1,10 @@
+#!/bin/bash
+S="${GM_ST:?}"; n="$(basename "$0")"
+log(){ printf "%s %s %s\n" "$(cat "$S/phase" 2>/dev/null)" "$n" "$*" >>"$GM_LOG"; }
+q(){ printf "%s %s %s\n" "$(cat "$S/phase" 2>/dev/null)" "$n" "$*" >>"$GM_LOG.q"; }
+unknown(){ log "UNKNOWN-VERB $*"; echo "stub $n: unknown $*" >&2; exit 99; }
+SL=/usr/bin/sleep
+log "$*"; [[ "$*" == *swapoff* ]] && [ -e "$S/sdrun_fail" ] && { [ -e "$S/sdrun_fail_shutdown" ] && echo stopping >"$S/sysstate"; exit 1; }; sync=0; for a in "$@"; do case "$a" in --scope|--wait|--pipe|-P) sync=1;; --) break;; esac; done
+while [ $# -gt 0 ] && [ "$1" != -- ]; do shift; done; shift
+# Real systemd-run returns 0 once a service unit has started; only --scope/--wait return the command's status.
+[ "$sync" = 1 ] && exec "$@"; "$@"; exit 0

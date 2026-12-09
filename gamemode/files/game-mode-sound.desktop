@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Game mode sound
+Comment=Choose whether game and GNOME sound carry over when you switch
+Exec=@BIN@/game-mode-sound
+Icon=audio-speakers
+Categories=Settings;Game;
+Terminal=false

@@ -1,0 +1,14 @@
+#!/bin/bash
+S="${GM_ST:?}"; n="$(basename "$0")"
+log(){ printf "%s %s %s\n" "$(cat "$S/phase" 2>/dev/null)" "$n" "$*" >>"$GM_LOG"; }
+q(){ printf "%s %s %s\n" "$(cat "$S/phase" 2>/dev/null)" "$n" "$*" >>"$GM_LOG.q"; }
+unknown(){ log "UNKNOWN-VERB $*"; echo "stub $n: unknown $*" >&2; exit 99; }
+SL=/usr/bin/sleep
+# passwd lookups only; a name that is not the fake user is "not found" (exit 2, as getent does)
+if [ "${1:-}" = passwd ] && [ -n "${2:-}" ]; then
+  q "$*"
+  case "$2" in
+   "$GM_USER") echo "$GM_USER:x:$GM_TUID:$GM_TUID::$GM_FR/home/$GM_USER:/bin/bash";;
+   root) echo "root:x:0:0::$GM_FR/root:/bin/bash";;
+   *) exit 2;; esac
+else unknown "$@"; fi

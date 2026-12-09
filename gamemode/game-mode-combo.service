@@ -1,0 +1,10 @@
+[Unit]
+Description=Game mode controller combo (hold View + Menu to switch GNOME and the game)
+
+[Service]
+ExecStart=/usr/bin/python3 -I %h/.local/share/game-mode-keep-apps/combo.py
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=default.target

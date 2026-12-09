@@ -25,6 +25,7 @@ For "which file draws this button / owns this setting", use
 | `CONTRIBUTING.md` | The short contributor guide. |
 | `LICENSE` | MIT. |
 | `wallpapers/` | Bundled wallpapers (JPEG). `install_wallpapers` copies them and lists them in Settings > Appearance; it never sets one. |
+| `gamemode/` | The experimental CachyOS game mode add-on ("keep apps open"): root `install.sh` and `undo.sh` (the user comes from `--user`, `$SUDO_USER` or `$PKEXEC_UID`; `install.sh --check-only` needs no root), the controller combo (`combo.py`, View + Menu) and its user unit `game-mode-combo.service`, `end-gnome.sh`, `check.sh`, `watch.sh`, `files/`, its own `README.md` and its own `tests/`. Installed only by an opt-in step, `apply_game_mode_keep_apps`; Aura Glass never runs it without a yes. |
 | `symbols/lucide/` | System icons under GNOME's names, from Lucide (ISC, `LICENSE` beside them) with strokes turned into filled outlines, because symbolic recolouring works on fills. `write_system_icons` copies them into the overlay themes. |
 | `.gitignore` | Ignores preview screenshots, `__pycache__`, IDE files, `.agents/` and `*.code-workspace`. |
 
@@ -45,6 +46,7 @@ For "which file draws this button / owns this setting", use
 | `steps-dconf.sh` | `load_dconf` and every `apply_*` that writes a dconf/gsettings key: radii, pipelines, app blur and lists, popup blur, grain, `apply_blur_pipelines` (every blur amount and brightness), `apply_adaptive_blur`, window buttons, cursor theme/size, accent, Moga variants, `apply_gsettings`, `apply_font`. |
 | `steps-integration.sh` | `install_icon_sync`, `flatpak_override`, `remove_panel_blur_unit` (retired service), `install_adaptive_performance`. |
 | `steps-gdm.sh` | Login screen theme, cursor and icons, wallpaper generation, monitor sync, and the GDM sync unit (all opt-in, root). |
+| `steps-gamemode.sh` | `apply_game_mode_keep_apps`: the opt-in root step that installs or undoes `gamemode/`. The stamp `game-mode-keep-apps-ref` decides whether a rerun does anything. |
 | `steps-gui.sh` | `install_gui` (settings window, launcher, preview, desktop entry, icon, the `repo-path` memo), `install_first_open_autostart`, `install_update_check`. |
 | `steps-wizard.sh` | `run_setup_wizard`, which runs the GTK wizard and reads its flags back. |
 | `progress.sh` | The progress window's side of a full install: `progress_begin` (tee to the log, launch the window), `progress_plan`/`progress_choices`/`progress_start`/`progress_end`/`progress_skip`, `progress_finish`, the `progress_note`/`progress_wait`/`progress_resume` hooks `common.sh` calls as no-ops otherwise, and `verify_install` (the checklist, also `--verify`). Sourced last. |
@@ -223,6 +225,11 @@ the GPU. **Agents never run these.** Humans only: `preview.sh`,
 ~/.local/share/backgrounds/aura-glass/        wallpapers/ copies
 ~/.local/share/gnome-background-properties/aura-glass.xml   lists them in Settings > Appearance
 ~/.config/systemd/user/aura-glass-*.service|timer
+~/.local/share/game-mode-keep-apps/           gamemode/ minus tests/ (combo.py, end-gnome.sh, check.sh, watch.sh, files/)   only with --game-mode-keep-apps
+~/.config/systemd/user/game-mode-combo.service   the combo's user unit (same)
+~/.local/bin/switch-to-gamescope, game-mode-sound   the Helper's switch command and the add-on's sound command (same)
+/usr/local/lib/game-mode-keep-apps/           launcher, root-hook, freezer, bin/   (same, root)
+/etc/systemd/system/game-mode-keep-apps.service, /etc/polkit-1/rules.d/50-game-mode-keep-apps.rules, /swap/game-mode.swapfile   (same, root)
 ~/.config/autostart/aura-glass-open-once.desktop   (until the first login spends it)
 ~/.config/environment.d/aura-glass.conf       only with --smooth-animations
 ~/.cache/aura-glass/src/                      pinned upstream checkouts ($SRC_CACHE)
@@ -245,6 +252,7 @@ install.sh ──(not --help/--dry-run)──▶ aura-glass-operation run -- ins
   │              └▶ ~/.local/bin/aura-glass-apply ─▶ (lock already held) splice 4 targets
   ├─ load_dconf ─▶ dconf load; apply_* (inline Python)
   ├─ install_cursors ─▶ tools/moga_cursor.py (Moga only)
+  ├─ apply_game_mode_keep_apps ─▶ gamemode/install.sh --user $USER | gamemode/undo.sh  (root; opt-in, stamped)
   └─ install_{gui,update_check,icon_sync,adaptive_performance} ─▶ systemctl --user …
 
 aura_glass_settings.py
@@ -281,6 +289,8 @@ the subject of [CONSISTENCY.md](CONSISTENCY.md).
 | `adaptive-performance/*` | worker (`active`, `reason`), `apply_adaptive_blur` (`saved-mode-keys`) | worker, extension, `install_adaptive_performance` |
 | `repo-path` | `install_gui` (only when the GUI is installed) | settings app, preview, update check, adaptive worker (fallback) |
 | `adaptive-install` | `install_adaptive_performance` | adaptive worker |
+| `game-mode-keep-apps` memo, `game-mode-keep-apps-ref` stamp | `apply_game_mode_keep_apps` (the memo only when the flag was typed; the stamp after a successful root install) | `install.sh` resolution, `Settings()` (memo, else the installed launcher), the next run (stamp against the repo's `gamemode/` hash) |
+| The add-on's root files (`/usr/local/lib/game-mode-keep-apps`, `/etc/…`, swap file) | `gamemode/install.sh` and `gamemode/undo.sh`, run by `apply_game_mode_keep_apps` | the add-on, the Helper (through `switch-to-gamescope`) |
 | `installed-parts` | `update_stamp`, after each part | `--update` and `--incremental` (`select_update_parts`) |
 | BMS dconf subtree | `load_dconf` + `apply_*`, `apply_adaptive_blur`, preview `revert` | Blur My Shell |
 | The 4 CSS targets | `aura-glass-apply` only | GNOME Shell (User Themes), GTK |

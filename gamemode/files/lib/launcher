@@ -1,0 +1,638 @@
+#!/bin/bash
+# game-mode-keep-apps launcher. Installed to /usr/local/lib/game-mode-keep-apps/launcher.
+# Runs as the desktop user in its OWN logind session on tty3 (game-mode-keep-apps.service,
+# PAMName=login), next to the GNOME session on tty2, which stays alive.
+#
+#  1. switch the screen to this session (loginctl activate), wait until active
+#  2. set up the Steam/gamescope environment (copied from the CachyOS
+#     gamescope-session, minus everything that touches the shared user manager
+#     or the desktop's settings)
+#  3. start gamescope + Steam gamepad UI; when gamescope is up, freeze GNOME's
+#     apps and push their memory to swap (freezer)
+#  4. a watcher thaws the apps whenever GNOME is on screen (Ctrl+Alt+F2) and
+#     freezes them again when the game is back on screen
+#  5. when gamescope exits (Switch to Desktop, Exit Steam, crash): thaw, GNOME
+#     back on screen; the unit's ExecStopPost (root) then does the rest.
+#
+# Never pushes anything into the user manager's environment
+# (no dbus-update-activation-environment, no systemctl --user set-environment).
+set -uo pipefail
+
+LIB=/usr/local/lib/game-mode-keep-apps
+: "${XDG_RUNTIME_DIR:=/run/user/$(id -u)}"
+export XDG_RUNTIME_DIR
+RT="$XDG_RUNTIME_DIR/game-mode-keep-apps"
+ROOT_STATE=/run/game-mode-keep-apps
+SELF="$(readlink -f "$0")"
+mkdir -p "$RT"
+
+log() {
+    echo "launcher: $*"
+    printf '%s launcher: %s\n' "$(date +%T)" "$*" >>"$RT/report.txt"
+}
+sprop() { loginctl show-session "$1" -p "$2" --value 2>/dev/null; }
+active_session() { loginctl show-seat seat0 -p ActiveSession --value 2>/dev/null; }
+
+# Is session $1 "a GNOME session"? Type=wayland, Class=user, Remote=no, State
+# active or online, User = this uid, and not the game session $2. Parsed as
+# key=value lines: loginctl does not keep the order of the -p options. The same
+# rule is in root-hook, combo.py and end-gnome.sh: change them together.
+is_gnome_session() { # id game-id
+    local id="$1" k v type="" class="" remote="" state="" user=""
+    [ -n "$id" ] && [ "$id" != "${2:-}" ] || return 1
+    while IFS='=' read -r k v; do
+        case "$k" in
+            Type) type="$v" ;;
+            Class) class="$v" ;;
+            Remote) remote="$v" ;;
+            State) state="$v" ;;
+            User) user="$v" ;;
+        esac
+    done < <(loginctl show-session "$id" -p Type -p Class -p Remote -p State -p User 2>/dev/null)
+    [ "$type" = wayland ] && [ "$class" = user ] && [ "$remote" = no ] \
+        && { [ "$state" = active ] || [ "$state" = online ]; } && [ "$user" = "$(id -u)" ]
+}
+
+# The recorded GNOME id ($1) if it still is a GNOME session, else the user's
+# Display session if that is one, else nothing (empty output). The id recorded
+# at start goes stale when GNOME logs out and in during game mode. Never a guess
+# by VT (not "tty2").
+resolve_gnome() { # recorded-id game-id
+    local display
+    if is_gnome_session "$1" "${2:-}"; then printf '%s' "$1"; return 0; fi
+    display="$(loginctl show-user "$(id -u)" -p Display --value 2>/dev/null)"
+    [ "$display" != "$1" ] && is_gnome_session "$display" "${2:-}" && printf '%s' "$display"
+    return 0
+}
+
+# Keep the last 5 reports: report.txt is cut at every start, which loses the
+# evidence of a run that went wrong just before. Runs as the user (so the files
+# are the user's). Names sort by time, so the glob order is oldest first.
+keep_reports() {
+    local dir="$HOME/.local/state/game-mode-keep-apps/reports" files i n
+    [ -s "$RT/report.txt" ] || return 0
+    mkdir -p "$dir" || return 0
+    cp -- "$RT/report.txt" "$dir/report-$(date +%Y%m%d-%H%M%S).txt" || return 0
+    shopt -s nullglob
+    files=("$dir"/report-*.txt)
+    n=${#files[@]}
+    for ((i = 0; i < n - 5; i++)); do rm -f -- "${files[i]}"; done
+    shopt -u nullglob
+    return 0
+}
+
+# Pause the game side while anything else is on screen: every process under
+# gamescope (its reaper, Steam, the game), not gamescope itself. Same user, same
+# PipeWire, same pad: a running Steam keeps playing sound into GNOME and keeps
+# acting on the pad that GNOME (Joydesk) uses too. gamescope stays running so it
+# can take the screen back when logind resumes it. Its Xwayland servers sit under
+# init (ppid 1, seen 2026-12-05), so they are not in this tree; skipped by name
+# anyway, because a stopped Xwayland would hang gamescope.
+game_tree() { # pid: every descendant of $1, parents before children
+    local c
+    for c in $(cat /proc/"$1"/task/*/children 2>/dev/null); do
+        echo "$c"
+        game_tree "$c"
+    done
+}
+pstate() { local s; s="$(cat /proc/"$1"/stat 2>/dev/null)" || return 0; s="${s##*) }"; printf '%s' "${s%% *}"; }
+
+# Sound of the paused side. A stopped program never answers the sound server,
+# and its streams then stall every other stream on the same output (seen
+# 2026-12-05: a paused Hogwarts Legacy silenced all of GNOME's sound). A plain
+# move to another output does not hold: EasyEffects puts every app stream back
+# on its own sink (seen 2026-12-05, pactl move-sink-input undone within 0.2 s).
+# Cutting the links alone is not enough either: an unlinked stream still runs in
+# the output's group. So "park" saves each stream's exact links, cuts them and
+# links the stream to a silent output of its own (its own group, nothing else in
+# it) BEFORE the stop, and waits until that holds; "left PIDS" prints how many
+# streams are still linked elsewhere; "unpark" (after the resume) cuts the
+# silent links, recreates the saved ones and removes the silent output.
+# WirePlumber does not relink a stream whose links someone else cut, so the
+# saved links are the way back. Streams are matched by the PID of their
+# sound-server client. Never fails the launcher: errors go to stderr (the
+# journal).
+game_audio() { # park PID... | left PID... | unpark
+    python3 -I - "$RT" "$@" <<'PY'
+import json, os, subprocess, sys, time
+rt, mode, pids = sys.argv[1], sys.argv[2], set(sys.argv[3:])
+SINK = "game-mode-paused"
+STATE, MODULE = os.path.join(rt, "parked.json"), os.path.join(rt, "park.module")
+
+def run(*a):
+    try:
+        return subprocess.run(a, capture_output=True, text=True, timeout=10).stdout
+    except (OSError, subprocess.SubprocessError):
+        return ""
+
+def graph():
+    try:
+        d = json.loads(run("pw-dump") or "[]")
+    except ValueError:
+        d = []
+    by = {o.get("id"): o for o in d}
+    g = {"streams": {}, "ports": {}, "links": [], "sink": None}
+    for o in d:
+        t, i = o.get("type", ""), o.get("info") or {}
+        p = i.get("props") or {}
+        if t.endswith(":Port"):
+            g["ports"][o["id"]] = (p.get("node.id"), i.get("direction"), p.get("audio.channel"), bool(p.get("port.monitor")))
+        elif t.endswith(":Link"):
+            g["links"].append((o["id"], i.get("output-port-id"), i.get("input-port-id"),
+                               i.get("output-node-id"), i.get("input-node-id")))
+        elif t.endswith(":Node"):
+            mc = str(p.get("media.class", ""))
+            if p.get("node.name") == SINK and mc == "Audio/Sink":
+                g["sink"] = o["id"]
+            if mc in ("Stream/Output/Audio", "Stream/Input/Audio"):
+                c = ((by.get(p.get("client.id")) or {}).get("info") or {}).get("props") or {}
+                own = {str(x) for x in (c.get("pipewire.sec.pid"), c.get("application.process.id"),
+                                        p.get("application.process.id")) if x is not None}
+                if own & pids:
+                    g["streams"][o["id"]] = mc.startswith("Stream/Output")
+    return g
+
+def links_of(g, nid):
+    return [l for l in g["links"] if nid in (l[3], l[4])]
+
+def parked(g, nid):  # linked to the silent output and to nothing else
+    ls = links_of(g, nid)
+    return bool(ls) and all(g["sink"] in (l[3], l[4]) for l in ls)
+
+def ports(g, nid, direction, monitor=None):
+    return [(pid, ch) for pid, (n, dr, ch, mon) in sorted(g["ports"].items())
+            if n == nid and dr == direction and (monitor is None or mon == monitor)]
+
+def load():
+    try:
+        return json.load(open(STATE))
+    except (OSError, ValueError):
+        return {}
+
+def unlink(lid):
+    run("pw-cli", "destroy", str(lid))
+
+def link(a, b):
+    run("pw-link", str(a), str(b))
+
+def park():
+    if not os.path.exists(MODULE):
+        m = run("pactl", "load-module", "module-null-sink", "sink_name=" + SINK,
+                "sink_properties=device.description=Game-mode-paused-game").strip()
+        if m:
+            open(MODULE, "w").write(m)
+    g, end = graph(), time.time() + 3
+    while g["sink"] is None and time.time() < end:
+        time.sleep(0.1)
+        g = graph()
+    if g["sink"] is None:
+        return "no silent output"
+    saved = load()
+    for nid, out in g["streams"].items():
+        if parked(g, nid):
+            continue
+        ls = [l for l in links_of(g, nid) if g["sink"] not in (l[3], l[4])]
+        saved.setdefault(str(nid), [[l[1], l[2]] for l in ls])  # the links from before the first park
+        for l in ls:
+            unlink(l[0])
+        if out:  # stream outputs -> silent playback inputs, same channel where it has one
+            src, dst = ports(g, nid, "output"), ports(g, g["sink"], "input")
+            pairs = [(s, next((d for d, dc in dst if dc == sc), dst[0][0] if dst else None)) for s, sc in src]
+        else:    # silent monitor outputs -> stream inputs
+            src, dst = ports(g, g["sink"], "output", True), ports(g, nid, "input")
+            pairs = [(next((s for s, sc in src if sc == dc), src[0][0] if src else None), d) for d, dc in dst]
+        for a, b in pairs:
+            if a is not None and b is not None:
+                link(a, b)
+    json.dump(saved, open(STATE, "w"))
+    n, end = len(g["streams"]), time.time() + 3
+    while time.time() < end:
+        g2 = graph()
+        n = sum(1 for nid in g["streams"] if nid in g2["streams"] and not parked(g2, nid))
+        if not n:
+            break
+        time.sleep(0.1)
+    return f"{len(g['streams'])} streams on the silent output, {n} not there"
+
+try:
+    if mode == "park":
+        print(park())
+    elif mode == "left":
+        g = graph()
+        print(sum(1 for nid in g["streams"] if not parked(g, nid)) if g["sink"] is not None else len(g["streams"]))
+    elif mode == "unpark":
+        saved, g = load(), graph()
+        back = lost = 0
+        for nid, pairs in saved.items():
+            nid = int(nid)
+            if not any(nid in (n,) for n, *_ in g["ports"].values()):
+                continue  # stream gone while paused
+            for l in links_of(g, nid):
+                if g["sink"] in (l[3], l[4]):
+                    unlink(l[0])
+            have = {(l[1], l[2]) for l in g["links"]}
+            ok = [p for p in pairs if p[0] in g["ports"] and p[1] in g["ports"]]
+            for a, b in ok:
+                if (a, b) not in have:
+                    link(a, b)
+            if ok:
+                back += 1
+            else:
+                lost += 1
+        try:
+            m = open(MODULE).read().strip()
+            if m:
+                run("pactl", "unload-module", m)
+        except OSError:
+            pass
+        for f in (STATE, MODULE):
+            try:
+                os.remove(f)
+            except OSError:
+                pass
+        print(f"{back} streams put back" + (f", {lost} had nothing to go back to" if lost else ""))
+except Exception as e:  # never break the launcher over sound
+    print(f"game_audio {mode}: {e!r}", file=sys.stderr)
+PY
+}
+
+# The two sound choices, set with the "Game mode sound" window (game-mode-sound)
+# in a user file, read at every switch (no sudo, no restart). Missing file or
+# line = off. The freezer reads the same file.
+SOUND_CONF="${XDG_CONFIG_HOME:-$HOME/.config}/game-mode-keep-apps/sound"
+sound_opt() { grep -qx -- "$1=on" "$SOUND_CONF" 2>/dev/null; }
+
+# A real game pad, not Steam's virtual one: an event, js or hidraw node of a
+# device that has a joystick handler (js*) and does not sit under
+# /sys/devices/virtual (Steam Input's pads are uinput, so they do).
+real_pad() { # /dev path
+    local d
+    case "$1" in
+        /dev/input/event* | /dev/input/js*) d="/sys/class/input/${1##*/}/device" ;;
+        /dev/hidraw*) d="$(compgen -G "/sys/class/hidraw/${1##*/}/device/input/input*" | head -n 1)" ;;
+        *) return 1 ;;
+    esac
+    case "$(readlink -f "$d" 2>/dev/null)" in "" | */virtual/*) return 1 ;; esac
+    compgen -G "$d/js*" >/dev/null
+}
+# Built once per pause (real_pad forks a few times per node; checking every open
+# file of every game process took a second on the real Steam tree): the find
+# test that matches an fd pointing at any real pad. Empty: no pad plugged in.
+pad_test=()
+find_pads() {
+    local f
+    pad_test=()
+    for f in /dev/input/event* /dev/input/js* /dev/hidraw*; do
+        [ -e "$f" ] && real_pad "$f" || continue
+        [ ${#pad_test[@]} = 0 ] || pad_test+=(-o)
+        pad_test+=(-lname "$f")
+    done
+}
+# What a pause stops. Normally every process under gamescope but Xwayland. With
+# "game sound on GNOME" only the ones holding a real pad open (Steam; a game that
+# reads the pad itself too): the game keeps running and playing, but nothing on
+# the game side gets the pad, which GNOME (Joydesk) uses meanwhile.
+game_targets() {
+    local p
+    for p in $(game_tree "$gs_pid"); do
+        case "$(cat /proc/"$p"/comm 2>/dev/null)" in Xwayland*) continue ;; esac
+        if [ "${pad_only:-0}" = 1 ]; then
+            [ ${#pad_test[@]} -gt 0 ] || continue
+            [ -n "$(find /proc/"$p"/fd -mindepth 1 -maxdepth 1 \( "${pad_test[@]}" \) -print -quit 2>/dev/null)" ] && echo "$p"
+        else
+            echo "$p"
+        fi
+    done
+}
+game_stop_all() { # stop every game_targets process; prints how many
+    local p n=0 pass
+    # Parents first, then look again: a child forked between the listing and the
+    # stop of its parent would otherwise keep running.
+    for pass in 1 2 3; do
+        for p in $(game_targets); do
+            [ "$(pstate "$p")" = T ] && continue
+            kill -STOP "$p" 2>/dev/null && n=$((n + 1))
+        done
+    done
+    echo "$n"
+}
+# Not limited to game_targets: resume must undo any pause, whatever the
+# setting is now.
+game_cont_all() { # resume every stopped process under gamescope; prints how many
+    local p n=0
+    for p in $(game_tree "$gs_pid"); do
+        [ "$(pstate "$p")" = T ] || continue
+        kill -CONT "$p" 2>/dev/null && n=$((n + 1))
+    done
+    echo "$n"
+}
+game_pause() {
+    local n moved what="no game sound or pad input while it is off screen"
+    pad_only=0
+    sound_opt game-sound-on-gnome && pad_only=1 what="only the pad holders: game sound stays on, no pad input on the game side"
+    [ "$pad_only" = 0 ] || find_pads
+    moved="$(game_audio park $(game_targets))"
+    n="$(game_stop_all)"
+    # A stream opened between the park and the stop would stall GNOME's sound:
+    # resume, park it too, stop again. Once; more is not worth a stutter.
+    if [ "$(game_audio left $(game_targets))" != 0 ]; then
+        game_cont_all >/dev/null
+        moved="$(game_audio park $(game_targets)) (second try)"
+        n="$(game_stop_all)"
+    fi
+    log "paused the game side ($n processes; sound: ${moved:-unknown}): $what"
+}
+game_resume() {
+    local n back=""
+    n="$(game_cont_all)"
+    [ -e "$RT/parked.json" ] || [ -e "$RT/park.module" ] && back="$(game_audio unpark)"
+    [ "$n" -gt 0 ] || [ -n "$back" ] && log "resumed the game side ($n processes; sound: ${back:-nothing parked})"
+    return 0
+}
+
+# Freeze only while the game is on screen (mutter has released the display by
+# then). Thaw whenever anything else is on screen, so Ctrl+Alt+F2 always gives a
+# usable desktop. "Anything else" and not "the GNOME id from start": GNOME may
+# have logged out and in again (new id), or the greeter may be showing, and the
+# apps are of no use frozen then either. An empty ActiveSession (loginctl failing
+# for a moment) also thaws: thawing is the safe side, and the re-freeze below
+# brings the freeze back within seconds if the game was on screen all along.
+# Re-freeze if something thawed the apps (suspend/resume can).
+# Runs as "launcher --watch GS_PID GAME_ID GNOME_ID", started by step 4 below.
+# The game side is paused only after the game has been on screen once (never
+# while Steam boots with GNOME still showing), and only for a real other session:
+# an empty ActiveSession (loginctl failing for a moment) does not pause it.
+watcher() {
+    local frozen=0 since=0 tick=0 now armed=0 paused=0
+    while kill -0 "$gs_pid" 2>/dev/null; do
+        now="$(active_session)"
+        if [ "$now" = "$GAME_ID" ]; then
+            armed=1
+            if [ "$paused" = 1 ]; then
+                game_resume
+                paused=0
+            fi
+            since=$((since + 1))
+            if [ "$frozen" = 0 ] && [ "$since" -ge 3 ]; then
+                "$LIB/freezer" freeze
+                frozen=1 tick=0
+            elif [ "$frozen" = 1 ] && [ $((++tick % 15)) = 0 ] && ! "$LIB/freezer" check; then
+                log "apps were thawed while the game is on screen; freezing again"
+                "$LIB/freezer" freeze
+            fi
+        else
+            since=0
+            if [ "$armed" = 1 ] && [ "$paused" = 0 ] && [ -n "$now" ]; then
+                game_pause
+                paused=1
+            fi
+            if [ "$frozen" = 1 ]; then
+                log "session '${now:-none}' is on screen, not the game session $GAME_ID (GNOME was $GNOME_ID at start); thawing apps"
+                "$LIB/freezer" thaw
+                frozen=0
+            fi
+        fi
+        sleep 2
+    done
+}
+
+if [ "${1:-}" = --watch ]; then
+    gs_pid="$2" GAME_ID="$3" GNOME_ID="$4"
+    echo "$$" >"$RT/watcher.pgid"      # setsid made us the group leader: pgid = pid
+    watcher
+    exit 0
+fi
+
+keep_reports
+: >"$RT/report.txt"
+
+GAME_ID="${XDG_SESSION_ID:-}"
+GNOME_ID="$(cat "$ROOT_STATE/gnome-session" 2>/dev/null)"
+if [ -z "$GAME_ID" ] || [ -z "$GNOME_ID" ]; then
+    log "missing session ids (game='$GAME_ID' gnome='$GNOME_ID'), giving up"
+    exit 1
+fi
+echo "$GAME_ID" >"$RT/game-session"
+
+# ---- 1. take the screen --------------------------------------------------
+loginctl activate "$GAME_ID" || log "loginctl activate $GAME_ID failed"
+for _ in $(seq 1 40); do
+    [ "$(sprop "$GAME_ID" Active)" = yes ] && break
+    sleep 0.25
+done
+if [ "$(sprop "$GAME_ID" Active)" != yes ]; then
+    log "session $GAME_ID did not become active, giving up"
+    exit 1
+fi
+# The switch script waits for this marker and never falls back once it exists.
+echo running >"$RT/state"
+log "session $GAME_ID on $(sprop "$GAME_ID" TTY) is active; GNOME session $GNOME_ID stays alive"
+
+# ---- 2. environment ------------------------------------------------------
+unset WAYLAND_DISPLAY DISPLAY XAUTHORITY GNOME_SETUP_DISPLAY
+export PATH="$LIB/bin:${PATH:-/usr/local/bin:/usr/bin}"
+export DBUS_SESSION_BUS_ADDRESS="${DBUS_SESSION_BUS_ADDRESS:-unix:path=$XDG_RUNTIME_DIR/bus}"
+
+# The user's ~/.config/environment.d (what the user manager reads too), minus
+# anything that points at GNOME's display or session.
+gen=/usr/lib/systemd/user-environment-generators/30-systemd-environment-d-generator
+if [ -x "$gen" ]; then
+    while IFS= read -r line; do
+        [[ $line == *=* ]] || continue
+        case "${line%%=*}" in
+            WAYLAND_DISPLAY | DISPLAY | XAUTHORITY | GNOME_SETUP_DISPLAY | XDG_* | DBUS_SESSION_BUS_ADDRESS | PATH) continue ;;
+        esac
+        export "${line?}"
+    done < <("$gen" 2>/dev/null)
+fi
+
+# Apps inside gamescope are X11 clients (gamescope-session.service sets the same).
+export XDG_SESSION_TYPE=x11
+export XDG_CURRENT_DESKTOP=gamescope
+export DESKTOP_SESSION=gamescope-session
+export SRT_LOG_TO_JOURNAL=1
+
+tmpdir="$(mktemp -p "$XDG_RUNTIME_DIR" -d -t gamescope.XXXXXXX)" || { log "no tmpdir"; exit 1; }
+socket="$tmpdir/startup.socket"
+stats="$tmpdir/stats.pipe"
+
+# --- copied from /usr/lib/steamos/gamescope-session (gamescope-session-cachyos) ---
+export SDL_VIDEO_MINIMIZE_ON_FOCUS_LOSS=0
+export STEAM_MANGOAPP_PRESETS_SUPPORTED=1
+export STEAM_USE_MANGOAPP=1
+export MANGOHUD_CONFIGFILE="$tmpdir/mangohud.config"
+export STEAM_USE_DYNAMIC_VRS=1
+RADV_FORCE_VRS_CONFIG_FILE="$(mktemp /tmp/radv_vrs.XXXXXXXX)"
+export RADV_FORCE_VRS_CONFIG_FILE
+export GAMESCOPE_MODE_SAVE_FILE="${XDG_CONFIG_HOME:-$HOME/.config}/gamescope/modes.cfg"
+export GAMESCOPE_PATCHED_EDID_FILE="${XDG_CONFIG_HOME:-$HOME/.config}/gamescope/edid.bin"
+export GAMESCOPE_NV12_COLORSPACE=k_EStreamColorspace_BT601
+export STEAM_GAMESCOPE_HDR_SUPPORTED=1
+export VKD3D_SWAPCHAIN_LATENCY_FRAMES=3
+mkdir -p "$(dirname "$GAMESCOPE_MODE_SAVE_FILE")"
+touch "$GAMESCOPE_MODE_SAVE_FILE" "$GAMESCOPE_PATCHED_EDID_FILE"
+echo "no_display" >"$MANGOHUD_CONFIGFILE"
+echo "1x1" >"$RADV_FORCE_VRS_CONFIG_FILE"
+export WINEDLLOVERRIDES=dxgi=n
+export STEAM_ENABLE_DYNAMIC_BACKLIGHT=1
+export STEAM_ENABLE_FAN_CONTROL=1
+export STEAM_ENABLE_VOLUME_HANDLER=1
+export SRT_URLOPEN_PREFER_STEAM=1
+export STEAM_DISABLE_AUDIO_DEVICE_SWITCHING=1
+export STEAM_MULTIPLE_XWAYLANDS=1
+export STEAM_GAMESCOPE_DYNAMIC_FPSLIMITER=1
+export STEAM_GAMESCOPE_HAS_TEARING_SUPPORT=1
+export STEAM_GAMESCOPE_NIS_SUPPORTED=1
+export STEAM_GAMESCOPE_TEARING_SUPPORTED=1
+export STEAM_GAMESCOPE_VRR_SUPPORTED=1
+export STEAM_GAMESCOPE_DYNAMIC_REFRESH_IN_STEAM_SUPPORTED=0
+export STEAM_ENABLE_STATUS_LED_BRIGHTNESS=1
+export vk_xwayland_wait_ready=false
+export STEAM_ALLOW_DRIVE_UNMOUNT=1
+export STEAM_ALLOW_DRIVE_ADOPT=1
+export STEAM_DISABLE_MANGOAPP_ATOM_WORKAROUND=1
+export STEAM_MANGOAPP_HORIZONTAL_SUPPORTED=1
+export STEAM_GAMESCOPE_FANCY_SCALING_SUPPORT=1
+export STEAM_GAMESCOPE_COLOR_MANAGED=1
+export STEAM_GAMESCOPE_VIRTUAL_WHITE=1
+export STEAM_ENABLE_CEC=0
+export STEAM_LAUNCH_WRAPPER_SCOPE=1
+export QT_IM_MODULE=steam
+export GTK_IM_MODULE=Steam
+export QT_QPA_PLATFORM_THEME=kde
+export ENABLE_GAMESCOPE_WSI=1
+GAMESCOPE_LIMITER_FILE="$(mktemp /tmp/gamescope-limiter.XXXXXXXX)"
+export GAMESCOPE_LIMITER_FILE
+export GAMESCOPE_DISABLE_ASYNC_FLIPS=1
+export XCURSOR_THEME=steam
+export XCURSOR_SCALE=256
+export STEAM_UPDATEUI_PNG_BACKGROUND=/usr/share/plymouth/themes/steamos/steamos.png
+export GAMESCOPE_STATS="$stats"
+# NOT copied, on purpose: kwriteconfig6 gtk-3.0 cursor theme (would change the
+# live GNOME desktop's cursor), the delete-games-when-disk-is-low block, the
+# board-specific (Steam Deck) refresh limits, systemd-notify, set-environment.
+ulimit -Sn 524288 2>/dev/null || true
+# --- end of copied part ---
+
+mkfifo -- "$stats" "$socket"
+linkname="$XDG_RUNTIME_DIR/gamescope-stats"
+exec 9>"$linkname.lck"
+if flock -n 9 && rm -f "$linkname" && ln -sf "$tmpdir" "$linkname"; then
+    log "claimed $linkname"
+fi
+
+gs_pid="" mango_pid="" watch_pid=""
+
+cleanup() {
+    trap - EXIT INT TERM HUP
+    # 1. "ended" first: a freezer that is still running stops (freezer checks it).
+    # 2. Kill the watcher's whole process group, so no freezer child survives it,
+    #    and wait for it. 3. Only then thaw.
+    [ "$(cat "$RT/state" 2>/dev/null)" = running ] && echo ended >"$RT/state"
+    if [ -n "$watch_pid" ]; then
+        local pg
+        pg="$(cat "$RT/watcher.pgid" 2>/dev/null)"
+        [[ $pg =~ ^[0-9]+$ ]] || pg="$watch_pid"
+        kill -TERM -- "-$pg" 2>/dev/null
+        for _ in $(seq 1 20); do kill -0 -- "-$pg" 2>/dev/null || break; sleep 0.25; done
+        kill -KILL -- "-$pg" 2>/dev/null
+        wait "$watch_pid" 2>/dev/null
+        rm -f "$RT/watcher.pgid"
+    fi
+    [ -n "$mango_pid" ] && kill "$mango_pid" 2>/dev/null
+    if [ -n "$gs_pid" ] && kill -0 "$gs_pid" 2>/dev/null; then
+        # The watcher is gone now: resume what it paused, or a stopped Steam
+        # never sees the shutdown and is killed after 10 s instead.
+        game_resume
+        steam -shutdown >/dev/null 2>&1 &
+        for _ in $(seq 1 20); do kill -0 "$gs_pid" 2>/dev/null || break; sleep 0.5; done
+        kill "$gs_pid" 2>/dev/null
+    fi
+    # Thaw and show GNOME right away; ExecStopPost (root) repeats both as a failsafe.
+    "$LIB/freezer" thaw
+    # The id from start may be stale by now (GNOME logged out and in): look again.
+    gnome_now="$(resolve_gnome "$GNOME_ID" "$GAME_ID")"
+    if [ -n "$gnome_now" ]; then
+        loginctl activate "$gnome_now" 2>/dev/null || true
+    else
+        log "no GNOME session found to activate (recorded $GNOME_ID); ExecStopPost will pick the screen"
+    fi
+    rm -rf -- "$tmpdir" "$RADV_FORCE_VRS_CONFIG_FILE" "$GAMESCOPE_LIMITER_FILE" "$RT/gamescope.pid" \
+        "$RT/leave-requested" "$RT/game-session"
+    [ "$(readlink "$linkname" 2>/dev/null)" = "$tmpdir" ] && rm -f "$linkname"
+    echo ended >"$RT/state"
+    log "game mode ended"
+}
+trap cleanup EXIT
+trap 'exit 0' INT TERM HUP
+
+# ---- 3. gamescope + Steam ------------------------------------------------
+# Steam runs as gamescope's child (-e = Steam integration), so Steam exiting ends
+# gamescope, which ends this script and the unit. DRI_PRIME from environment.d is
+# kept for Steam and games but not given to gamescope itself (single GPU; the
+# manual test that worked ran gamescope without it).
+steam_env=()
+[ -n "${DRI_PRIME:-}" ] && steam_env=(env "DRI_PRIME=$DRI_PRIME")
+env -u DRI_PRIME gamescope \
+    --generate-drm-mode "${DRM_MODE:-fixed}" \
+    --xwayland-count "${XWAYLAND_COUNT:-2}" \
+    --default-touch-mode "${TOUCH_MODE:-4}" \
+    --hide-cursor-delay "${HIDE_CURSOR_DELAY_MS:-3000}" \
+    --max-scale "${MAX_SCALE:-2}" \
+    --fade-out-duration "${FADE_OUT_DURATION_MS:-200}" \
+    -e -R "$socket" -T "$stats" \
+    -O "${OUTPUT_CONNECTOR:-*,eDP-1}" \
+    -- "${steam_env[@]}" steam -steamos3 -steampal -steamdeck -gamepadui &
+gs_pid=$!
+echo "$gs_pid" >"$RT/gamescope.pid"
+log "gamescope started (pid $gs_pid)"
+
+# gamescope writes "DISPLAY WAYLAND_DISPLAY" to the socket when it is up. Poll
+# in 1 s steps and stop at once if gamescope died (no 30 s black screen).
+ready=0 x_display="" wl_display=""
+exec 7<>"$socket"
+for _ in $(seq 1 30); do
+    if read -r -t 1 x_display wl_display <&7; then ready=1; break; fi
+    kill -0 "$gs_pid" 2>/dev/null || break
+done
+exec 7<&-
+if [ "$ready" = 1 ]; then
+    printf 'DISPLAY=%s\nGAMESCOPE_WAYLAND_DISPLAY=%s\n' "$x_display" "$wl_display" >"$RT/gamescope-environment"
+    log "gamescope is up (DISPLAY=$x_display)"
+    if command -v mangoapp >/dev/null; then
+        DISPLAY="$x_display" GAMESCOPE_WAYLAND_DISPLAY="$wl_display" mangoapp >/dev/null 2>&1 &
+        mango_pid=$!
+    fi
+else
+    kill -0 "$gs_pid" 2>/dev/null || { wait "$gs_pid"; log "gamescope exited with $? before it was ready"; gs_pid=""; exit 1; }
+    log "gamescope did not report ready in 30 s (still running; carrying on)"
+fi
+
+# Saved Alienware-Control profile, like the old game mode did (enter-gamescope).
+# alienware-session-handler is an optional per-machine hook: skipped when absent.
+# stdin from /dev/null and a timeout: its pkexec fallback must never wait on tty3.
+[ -x "$HOME/.local/bin/alienware-session-handler" ] &&
+    timeout 20 "$HOME/.local/bin/alienware-session-handler" enter-gamescope </dev/null >/dev/null 2>&1 &
+
+# ---- 4. freeze, and keep it right ----------------------------------------
+# The watcher (see watcher() above) runs as its own program in its own session
+# and process group (real setsid: no controlling tty, so no SIGTTIN/SIGTTOU on
+# tty3, and gamescope's own launch is untouched). stdin is /dev/null; stdout and
+# stderr stay this unit's journal stream. cleanup() kills the whole group, any
+# freezer it is running included: kill -- -PGID.
+rm -f "$RT/watcher.pgid"     # never kill a stale group from an older run
+# Sound parked by a launcher that was killed before its cleanup: those node ids
+# may belong to other streams by now, so never relink from them. Drop the state
+# and the silent output (found by name; a stale module number could be reused).
+for m in $(pactl list short modules 2>/dev/null | awk '/sink_name=game-mode-paused/ {print $1}'); do
+    pactl unload-module "$m" 2>/dev/null || true
+done
+rm -f "$RT/parked.json" "$RT/park.module"
+setsid "$SELF" --watch "$gs_pid" "$GAME_ID" "$GNOME_ID" </dev/null &
+watch_pid=$!
+
+wait "$gs_pid"
+rc=$?
+gs_pid=""
+log "gamescope exited with $rc"
+exit 0

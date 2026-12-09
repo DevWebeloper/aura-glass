@@ -1,0 +1,247 @@
+#!/bin/bash
+# GAME-MODE-KEEP-APPS switch (installed by ~/.local/share/game-mode-keep-apps/install.sh;
+# the line above marks this as the new version, the installer checks for it).
+#
+# Switch from GNOME into gamescope / Steam gamepad UI WITHOUT logging out:
+#   GNOME stays logged in on tty2; game-mode-keep-apps.service starts a second
+#   login session on tty3 with gamescope + Steam and switches the screen there.
+#   GNOME's apps are paused (frozen) and their memory moved to a disk swapfile.
+#   Steam "Switch to Desktop" / Exit Steam / a crash brings GNOME back, apps
+#   exactly where they were.
+#
+# Clicked while game mode already runs: it asks "Back to the game" (default) or
+# "End game mode" (systemctl stop of the unit); Esc or no answer does nothing.
+#
+# aura-glass-game-mode-choice: the Aura Glass Helper greps this file for the
+# token on this line to know the launcher accepts an answer. The Helper asks the
+# question itself, in one dialog, and passes it as GAME_MODE_CHOICE=keep|close
+# (game mode not running) or back|end (running). Only those exact values act and
+# skip the zenity question. Anything else, or an answer for the other state (the
+# state changed after the user answered), falls back to the zenity question.
+#
+# If the new way cannot start (no live GNOME session, unit missing or failed,
+# tty3 taken by another login, no switch within 30 s), it ASKS whether to use the OLD way instead (Cancel is
+# the default): switch-to-gamescope.logout (log out, GDM autologin into
+# gamescope-session). That closes every app, so it never happens unasked.
+set -uo pipefail
+
+SELF="$(readlink -f "$0")"
+SELF_DIR="$(dirname "$SELF")"
+UNIT=game-mode-keep-apps.service
+RT="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/game-mode-keep-apps"
+LOGOUT="$SELF_DIR/switch-to-gamescope.logout"
+
+log() { logger -t game-mode-keep-apps -- "switch: $*" 2>/dev/null; echo "switch-to-gamescope: $*" >&2; }
+notify() { notify-send -a "Game Mode" "Game Mode" "$1" 2>/dev/null || true; }
+
+# Run in a scope of our own, never inside the app or shell that started us:
+# the apps get frozen later, and this script must not be frozen mid-wait.
+if [ -z "${GMKA_OWN_SCOPE:-}" ] && command -v systemd-run >/dev/null 2>&1; then
+    export GMKA_OWN_SCOPE=1
+    exec systemd-run --user --scope --quiet --collect --unit="game-mode-switch-$$" -- "$SELF" "$@"
+fi
+
+# The Helper's answer (see the aura-glass-game-mode-choice note at the top). Read
+# once, here, after the scope re-exec above (the environment survives it), and
+# never handed on to the logout script. Each question below uses it at most once
+# and then clears it, so the re-check before the marker (game mode came up while
+# Steam closed) can never act on an answer given for another state.
+CHOICE="${GAME_MODE_CHOICE-}"
+unset GAME_MODE_CHOICE
+
+# One switch at a time: a second click while this one runs exits at once (it
+# must never delete the first one's marker or stop its game session).
+mkdir -p "$RT"
+exec 9>"$RT/switch.lock"
+if ! flock -n 9; then
+    log "another switch is already running; ignoring this click"
+    exit 0
+fi
+
+# The old way logs out and closes every app, so it is never taken silently:
+# ask first, Cancel is the default, and no answer means no logout. A "Log out"
+# answer is passed on as GAME_MODE_CONFIRMED=1, so the old script doesn't ask
+# a second time.
+fallback() {
+    log "new game mode not possible ($1)"
+    if [ -x "$LOGOUT" ] && command -v zenity >/dev/null 2>&1 \
+        && zenity --question --no-wrap --default-cancel --title="Game Mode" \
+            --text="Game mode could not keep your apps open. Log out instead? Open apps will close.\n\n($1)" \
+            --ok-label="Log out" --cancel-label="Cancel" 2>/dev/null; then
+        log "user chose the old logout switch"
+        exec 9>&-
+        exec env GAME_MODE_CONFIRMED=1 "$LOGOUT"
+    fi
+    notify "Game mode could not start: $1"
+    exit 1
+}
+
+# "Close GNOME": the old logout switch (zenity answer or the Helper's "close").
+close_gnome() {
+    if [ -x "$LOGOUT" ]; then
+        log "user chose to close GNOME (old logout switch)"
+        exec 9>&-
+        exec env GAME_MODE_CONFIRMED=1 "$LOGOUT"
+    fi
+    notify "Can't close GNOME: $LOGOUT is missing."
+    exit 1
+}
+
+marker() { cat "$RT/state" 2>/dev/null; }
+switched() { case "$(marker)" in running | ended) return 0 ;; esac; return 1; }
+
+systemctl cat "$UNIT" >/dev/null 2>&1 || fallback "$UNIT is not installed"
+
+# Already in game mode (we are on GNOME via Ctrl+Alt+F2, or clicked twice): ask
+# what to do. zenity: OK = rc 0 = "Back to the game" (default, Enter). The extra
+# button prints its label and exits 1; Esc/Cancel exit 1 with nothing printed;
+# a timeout is rc 5. Only the two buttons act, anything else does nothing. With
+# no zenity (or no game session id yet) it keeps the old quiet behaviour.
+already_running() {
+    local gid choice rc act=""
+    gid="$(cat "$RT/game-session" 2>/dev/null)"
+    if [ -z "$gid" ]; then
+        notify "Game mode is already starting."
+        exit 0
+    fi
+    case "$CHOICE" in
+        back | end) act="$CHOICE" ;;
+        keep | close) log "GAME_MODE_CHOICE=$CHOICE was for a start, but game mode runs now; asking again" ;;
+    esac
+    CHOICE=""
+    if [ -z "$act" ]; then
+        act=back   # no zenity: the old quiet behaviour
+        if command -v zenity >/dev/null 2>&1; then
+            choice="$(zenity --question --no-wrap --title="Game Mode" --text="Game mode is running." \
+                --ok-label="Back to the game" --extra-button="End game mode" --cancel-label="Cancel" \
+                --timeout=30 2>/dev/null)"
+            rc=$?
+            if [ "$rc" = 1 ] && [ "$choice" = "End game mode" ]; then
+                act=end
+            elif [ "$rc" != 0 ]; then
+                exit 0
+            fi
+        fi
+    fi
+    if [ "$act" = end ]; then
+        log "user chose to end game mode"
+        notify "Ending game mode…"
+        timeout 180 systemctl stop --no-ask-password "$UNIT" 2>/dev/null \
+            || notify "Game mode did not stop. See: journalctl -u $UNIT"
+        exit 0
+    fi
+    loginctl activate "$gid" 2>/dev/null || notify "Game mode is already starting."
+    exit 0
+}
+
+case "$(systemctl is-active "$UNIT" 2>/dev/null)" in
+    active | activating) already_running ;;
+    deactivating)
+        # Still returning from the last round (disk swap turning off).
+        notify "Game mode is still closing. Starting it again when that is done…"
+        for _ in $(seq 1 480); do
+            [ "$(systemctl is-active "$UNIT" 2>/dev/null)" = deactivating ] || break
+            sleep 0.25
+        done
+        if [ "$(systemctl is-active "$UNIT" 2>/dev/null)" = deactivating ]; then
+            notify "Game mode is still closing. Try again in a minute."
+            exit 1
+        fi ;;
+esac
+
+gnome="$(loginctl show-user "$(id -un)" -p Display --value 2>/dev/null)"
+if [ -z "$gnome" ] || [ "$(loginctl show-session "$gnome" -p Type --value 2>/dev/null)" != wayland ] \
+    || [ "$(loginctl show-session "$gnome" -p Active --value 2>/dev/null)" != yes ]; then
+    fallback "no active GNOME session found"
+fi
+# Our own leftover session that is still closing is fine: root-hook start ends
+# it. Anything else on tty3 (even this user's GNOME after the old logout switch)
+# means game mode can't start: fallback() names the cause and offers the old
+# logout switch as "Log out" (Cancel is the default). A bare getty login prompt
+# on tty3 has no logind session, so it is not seen here, and that is right: the
+# unit's Conflicts=getty@tty3 autovt@tty3 stops it when game mode starts.
+while read -r id _; do
+    [ "$(loginctl show-session "$id" -p TTY --value 2>/dev/null)" = tty3 ] || continue
+    [ "$(loginctl show-session "$id" -p Name --value 2>/dev/null)" = "$(id -un)" ] \
+        && [ "$(loginctl show-session "$id" -p State --value 2>/dev/null)" = closing ] && continue
+    log "tty3 is already in use (session $id); not starting"
+    fallback "another login is using screen 3 (tty3, session $id)"
+done < <(loginctl list-sessions --no-legend 2>/dev/null)
+
+# Ask before game mode starts (after every "can't start" exit above, before
+# Steam is closed). The Quick Settings button runs us with GAME_MODE_CONFIRMED=1
+# after its own countdown, so that variable does NOT skip this question: it asks
+# something else (keep GNOME or close it). It is only handed on to the logout
+# script, so that one doesn't ask a third time.
+# zenity: OK = rc 0 = "Keep GNOME open" (default, Enter). The extra button
+# prints its label and exits 1. Esc, the window's close button and Cancel exit 1
+# with nothing printed, so they are told apart from "Close GNOME" by the output.
+# Anything else (timeout rc 5, zenity crash) also means: do nothing. No question
+# at all when the Helper already asked (GAME_MODE_CHOICE=keep or close).
+ans=""
+case "$CHOICE" in
+    keep | close) ans="$CHOICE" ;;
+    back | end) log "GAME_MODE_CHOICE=$CHOICE was for a running game mode, but it is not running now; asking again" ;;
+esac
+CHOICE=""
+if [ "$ans" = close ]; then
+    close_gnome
+elif [ "$ans" != keep ] && command -v zenity >/dev/null 2>&1; then
+    choice="$(zenity --question --width=440 --title="Game mode" \
+        --text="Keep GNOME open? Your apps stay paused and come back as they were. Closing GNOME frees its graphics memory but closes your apps (save your work first)." \
+        --ok-label="Keep GNOME open" --extra-button="Close GNOME" --cancel-label="Cancel" 2>/dev/null)"
+    rc=$?
+    if [ "$rc" = 0 ]; then
+        :   # keep GNOME open: carry on with the keep-apps path below
+    elif [ "$rc" = 1 ] && [ "$choice" = "Close GNOME" ]; then
+        close_gnome
+    else
+        exit 0
+    fi
+fi
+
+# Steam is single-instance: close the desktop Steam first, or the game-mode
+# Steam would just hand over to it and exit.
+if pgrep -u "$(id -u)" -x steam >/dev/null; then
+    log "closing Steam on the desktop first"
+    notify "Closing Steam on the desktop first…"
+    setsid -f steam -shutdown </dev/null >/dev/null 2>&1 9>&-
+    for _ in $(seq 1 80); do
+        pgrep -u "$(id -u)" -x steam >/dev/null || break
+        sleep 0.25
+    done
+    if pgrep -u "$(id -u)" -x steam >/dev/null; then
+        notify "Steam did not close in 20 seconds. Close Steam, then try again."
+        exit 1
+    fi
+fi
+
+# Re-check right before touching the marker: if game mode came up meanwhile
+# (another way in, or the wait above), never delete its marker.
+case "$(systemctl is-active "$UNIT" 2>/dev/null)" in
+    active | activating) already_running ;;
+esac
+rm -f "$RT/state"
+systemctl start --no-block --no-ask-password "$UNIT" || fallback "could not start $UNIT"
+
+# Wait for the launcher's marker (written once the screen is on tty3). Counted in
+# loop rounds, not wall-clock time. Once the marker exists we never fall back.
+for i in $(seq 1 120); do
+    switched && exit 0
+    if [ "$i" -gt 8 ]; then
+        case "$(systemctl is-active "$UNIT" 2>/dev/null)" in failed | inactive) break ;; esac
+    fi
+    sleep 0.25
+done
+switched && exit 0
+
+# Not switched. Make sure the unit is fully down before logging out.
+log "game session did not come up; stopping $UNIT"
+timeout 180 systemctl stop --no-ask-password "$UNIT" 2>/dev/null
+switched && exit 0
+case "$(systemctl is-active "$UNIT" 2>/dev/null)" in
+    active | activating | deactivating)
+        notify "Game mode did not start, and it is still shutting down. Nothing was closed."
+        exit 1 ;;
+esac
+fallback "game session did not start (see: journalctl -u $UNIT)"

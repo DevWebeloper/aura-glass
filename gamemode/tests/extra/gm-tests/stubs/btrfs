@@ -1,0 +1,7 @@
+#!/bin/bash
+S="${GM_ST:?}"; n="$(basename "$0")"
+log(){ printf "%s %s %s\n" "$(cat "$S/phase" 2>/dev/null)" "$n" "$*" >>"$GM_LOG"; }
+q(){ printf "%s %s %s\n" "$(cat "$S/phase" 2>/dev/null)" "$n" "$*" >>"$GM_LOG.q"; }
+unknown(){ log "UNKNOWN-VERB $*"; echo "stub $n: unknown $*" >&2; exit 99; }
+SL=/usr/bin/sleep
+log "$*"; case "$1 $2" in "subvolume create") mkdir -p "$3";; "subvolume delete") rmdir "$3";; "filesystem mkswapfile") touch "${@: -1}";; *) unknown "$@";; esac

@@ -1,0 +1,302 @@
+#!/bin/bash
+# game-mode-keep-apps freezer. Runs as the desktop user, never as root.
+# Installed to /usr/local/lib/game-mode-keep-apps/freezer.
+#
+#   freezer freeze   freeze the GNOME apps on the allow-list, then push their
+#                    memory to swap (memory.reclaim). Records every frozen unit
+#                    in $RT/frozen.list BEFORE freezing it, so a crash halfway
+#                    still leaves a complete list for thaw.
+#   freezer thaw     thaw everything in frozen.list, then sweep: thaw every user
+#                    unit whose FreezerState is not "running" (covers a partial
+#                    list, a freeze by a parent slice, anything left behind).
+#   freezer list     read-only: print what freeze WOULD do (FREEZE / RECLAIM)
+#   freezer check    exit 0 if every unit in frozen.list is still frozen,
+#                    1 if any was thawed (for example by a suspend/resume).
+#
+# Why the lists look like this (measured, not guessed):
+# - A D-Bus caller blocks on a frozen peer until its timeout (libdbus default
+#   25 s). So everything that owns a D-Bus name Steam, games or the remaining
+#   services may call stays RUNNING: gnome-shell (also StatusNotifierWatcher),
+#   gnome-session, gsd-*, the Notifications and ScreenSaver services, portals,
+#   keyring, gvfs, at-spi, dconf, the bus itself, pipewire/wireplumber.
+# - Only plain user apps are frozen. Never derive a unit from a caller's cgroup:
+#   a gtk-launch run from inside another app lands in THAT app's scope.
+# - Freezing moves RAM to swap. It does NOT free VRAM (measured: unchanged).
+set -uo pipefail
+
+RT="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/game-mode-keep-apps"
+LIST="$RT/frozen.list"
+# Set when a freeze stopped part-way because GNOME came back on screen. Why:
+# the list then holds only the units frozen so far, and "check" would call that
+# done; if the game is back on screen before the watcher looks, the rest would
+# never be frozen. With the mark "check" fails and the watcher freezes again.
+CUT="$RT/freeze-cut"
+REPORT="$RT/report.txt"
+# freeze's loop and thaw never overlap (an orphan freeze could otherwise freeze
+# apps again right after a thaw). The launcher's marker reads "ended" once game
+# mode is over: freeze then does nothing.
+LOCK="$RT/freezer.lock"
+MARKER="$RT/state"
+ended() { [ "$(cat "$MARKER" 2>/dev/null)" = ended ]; }
+# True when another session than the game is on screen (a swap back to GNOME while
+# a freeze is still running). Why: the watcher can only thaw after "freezer freeze"
+# has returned, so GNOME sat on screen with frozen apps until the reclaim was
+# through (2026-12-05: swap 20:57:28, freeze done 20:57:30, thawed 20:57:34).
+# Only a real other session counts: an empty answer (loginctl failing for a
+# moment) or a missing game-session file never stops a freeze.
+off_screen() {
+    local game active
+    game="$(cat "$RT/game-session" 2>/dev/null)"
+    [ -n "$game" ] || return 1
+    active="$(loginctl show-seat seat0 -p ActiveSession --value 2>/dev/null)"
+    [ -n "$active" ] && [ "$active" != "$game" ]
+}
+
+# Matched against the unit name with \x2d turned back into "-" (NOT systemd-escape -u,
+# which also turns every "-" into "/"), so
+# app-gnome-claude\x2ddesktop-1.scope is matched as app-gnome-claude-desktop-1.scope.
+FREEZE_ALLOW=(
+    'app-gnome-*.scope'
+    'app-flatpak-*.scope'
+    'app-discord-*.scope'
+    'app-com.anthropic.Claude-*.scope'   # the Claude desktop app's own scope (Electron)
+    'warp-taskbar.service'
+    'tailscale-systray.service'
+    'evolution-*.service'
+    'dbus-:*-org.gnome.Shell.CalendarServer@*.service'
+)
+# Deny wins over allow.
+FREEZE_DENY=(
+    'org.gnome.Shell@*' 'gnome-session*' '*SettingsDaemon*'
+    'dbus-:*-org.gnome.Shell.Notifications@*' 'dbus-:*-org.gnome.ScreenSaver@*'
+    # Substring forms: an autostart copy shows up as app-gnome-<name>-NNN.scope,
+    # which a start-anchored pattern would miss and app-gnome-* would freeze.
+    'xdg-*' '*xdg-desktop-portal*' '*gnome-keyring*' '*gvfs*' '*at-spi*' '*atspi*' '*a11y*'
+    '*dconf*' 'dbus.*' 'dbus-broker*' '*pipewire*' '*wireplumber*' '*easyeffects*'
+    '*org.gnome.Shell.Notifications*' '*org.gnome.ScreenSaver*' '*gsd-*'
+    'opencode-web*' 'gta6-*' 'aliencontrol-*' 'omitech-*' 'openlogi-*' 'aura-glass-*'
+    'prox-idle*' 'no-idle-dim*' 'llama-server*'
+    'session-*.scope' 'init.scope' '*steam*' '*Steam*' '*gamescope*'
+    'app-gnome-limine-snapper-notify-*' 'game-mode-switch-*'
+    # Our own parts and the user's other helpers, also as substrings: when they
+    # are started by GNOME's autostart their scope is app-gnome-<name>-NNN.scope,
+    # which app-gnome-* allows and the start-anchored forms above miss. Frozen,
+    # game-mode-combo would stop watching the pad (no way back from the game),
+    # aura-glass would stop its adaptive worker, joydesk would stop the pad
+    # mapping.
+    '*aura-glass*' '*joydesk*' '*game-mode*'
+)
+# Not frozen (they answer D-Bus), but their memory gets one best-effort
+# memory.reclaim. A running process faults back what it touches; that's normal.
+RECLAIM_ONLY=(
+    'org.gnome.Shell@*.service'
+    'gnome-session-manager@*.service'
+    'localsearch-*.service'
+)
+
+log() {
+    mkdir -p "$RT"
+    printf '%s %s\n' "$(date +%T)" "$*" >>"$REPORT"
+    logger -t game-mode-keep-apps -- "$*" 2>/dev/null || true
+}
+
+matches() { # name pattern...
+    local n="$1" p
+    shift
+    for p in "$@"; do
+        # shellcheck disable=SC2053  # pattern on purpose
+        [[ $n == $p ]] && return 0
+    done
+    return 1
+}
+
+mb() { echo $(( ${1:-0} / 1048576 )); }
+
+prop() { systemctl --user show -p "$2" --value -- "$1" 2>/dev/null; }
+
+vram() { # "vram_used_MB gtt_used_MB" of the first amdgpu card that reports it
+    local f
+    for f in /sys/class/drm/card[0-9]*/device/mem_info_vram_used; do
+        [ -r "$f" ] || continue
+        echo "$(mb "$(cat "$f")") MB VRAM, $(mb "$(cat "${f%vram_used}gtt_used" 2>/dev/null)") MB GTT"
+        return
+    done
+    echo "VRAM not readable"
+}
+
+reclaim() { # unit -> prints "before after" in MB
+    local u="$1" cg mem
+    cg="$(prop "$u" ControlGroup)"
+    mem="$(prop "$u" MemoryCurrent)"
+    [[ -n $cg && $mem =~ ^[0-9]+$ ]] || { echo "- -"; return; }
+    # Asking for more than can be reclaimed returns EAGAIN after reclaiming what
+    # it could. That is not an error here.
+    echo "$mem" >"/sys/fs/cgroup$cg/memory.reclaim" 2>/dev/null || true
+    echo "$(mb "$mem") $(mb "$(prop "$u" MemoryCurrent)")"
+}
+
+# "GNOME sound in game mode" (set with the Game mode sound window, same file the
+# launcher reads; missing = off): apps playing sound when game mode starts keep
+# running, so their sound goes on. Matched by the unit of the processes behind
+# each playing output stream (the stream's client PIDs, read from /proc/PID/cgroup:
+# Chrome's sound comes from a helper process, not the one that owns the window,
+# but both sit in the same unit). Only at freeze time: an app that starts playing
+# later is frozen already.
+SOUND_CONF="${XDG_CONFIG_HOME:-$HOME/.config}/game-mode-keep-apps/sound"
+sound_units() {
+    grep -qx -- "gnome-sound-in-game=on" "$SOUND_CONF" 2>/dev/null || return 0
+    python3 -I - <<'PY' 2>/dev/null
+import json, subprocess
+try:
+    d = json.loads(subprocess.run(["pw-dump"], capture_output=True, text=True, timeout=10).stdout or "[]")
+except (OSError, ValueError, subprocess.SubprocessError):
+    d = []
+by = {o.get("id"): o for o in d}
+units = set()
+for o in d:
+    i = o.get("info") or {}
+    p = i.get("props") or {}
+    if not o.get("type", "").endswith(":Node") or p.get("media.class") != "Stream/Output/Audio" or i.get("state") != "running":
+        continue
+    c = ((by.get(p.get("client.id")) or {}).get("info") or {}).get("props") or {}
+    for pid in {c.get("pipewire.sec.pid"), c.get("application.process.id"), p.get("application.process.id")}:
+        try:
+            units.add(open(f"/proc/{int(pid)}/cgroup").read().strip().split("\n")[-1].rsplit("/", 1)[-1])
+        except (TypeError, ValueError, OSError):
+            pass
+print("\n".join(sorted(units)))
+PY
+}
+
+active_units() {
+    systemctl --user list-units --type=service,scope --state=active \
+        --no-legend --plain 2>/dev/null | awk '{print $1}'
+}
+
+do_freeze() {
+    local u n mem ba b a total_before=0 total_after=0
+    local -a frozen=() reclaim_only=()
+    local playing
+    mkdir -p "$RT"
+    exec 8>"$LOCK"
+    flock -w 120 8 || { log "freeze: lock busy for 120 s, not freezing"; return 1; }
+    ended && { log "freeze: game mode has ended, not freezing"; return 0; }
+    rm -f "$CUT"
+    log "=== freeze start; $(vram); swap: $(awk 'NR>1{printf "%s(%s) ", $1, $5}' /proc/swaps)"
+    touch "$LIST"
+    playing="$(sound_units)"
+    while IFS= read -r u; do
+        [ -n "$u" ] || continue
+        ended && { log "freeze: game mode ended mid-way, stopping"; break; }
+        n="${u//\\x2d/-}"
+        if matches "$n" "${FREEZE_DENY[@]}"; then
+            matches "$n" "${RECLAIM_ONLY[@]}" && reclaim_only+=("$u")
+            continue
+        fi
+        matches "$n" "${FREEZE_ALLOW[@]}" || { matches "$n" "${RECLAIM_ONLY[@]}" && reclaim_only+=("$u"); continue; }
+        if grep -qxF -- "$u" <<<"$playing"; then
+            log "kept running (plays sound) $u"
+            continue
+        fi
+        mem="$(prop "$u" MemoryCurrent)"
+        [[ $mem =~ ^[0-9]+$ ]] || continue          # no accounting: skip
+        [ "$(prop "$u" FreezerState)" = running ] || continue
+        # Asked only here (once per unit that would be frozen), not per listed unit.
+        off_screen && { : >"$CUT"; log "freeze: the game is no longer on screen, stopping (the watcher thaws)"; break; }
+        # Record first, then freeze: thaw must know about it even if we die here.
+        grep -qxF -- "$u" "$LIST" || printf '%s\n' "$u" >>"$LIST"
+        if systemctl --user freeze -- "$u" 2>/dev/null; then
+            frozen+=("$u")
+        else
+            log "could not freeze $u"
+        fi
+    done < <(active_units)
+    # Unlock before the slow part: a thaw must not wait for the reclaim.
+    flock -u 8
+    exec 8>&-
+
+    # Reclaim only after everything is frozen, so nothing faults pages back in.
+    for u in "${frozen[@]}"; do
+        ended && break
+        off_screen && { log "freeze: the game is no longer on screen, skipping the rest of the reclaim"; break; }
+        read -r b a <<<"$(reclaim "$u")"
+        log "frozen   $u: ${b} MB -> ${a} MB"
+        [[ $b =~ ^[0-9]+$ ]] && total_before=$((total_before + b)) && total_after=$((total_after + a))
+    done
+    for u in "${reclaim_only[@]}"; do
+        ended && break
+        off_screen && break
+        ba="$(reclaim "$u")"
+        log "reclaim-only (still running) $u: ${ba% *} MB -> ${ba#* } MB"
+    done
+    log "=== freeze done: ${#frozen[@]} units, ${total_before} MB -> ${total_after} MB resident; $(vram) (freezing does not free VRAM)"
+}
+
+do_thaw() {
+    local u n=0
+    mkdir -p "$RT"
+    exec 8>"$LOCK"
+    # Wait for a running freeze loop to finish, then thaw what it froze. Thaw
+    # anyway after 45 s: un-pausing the apps matters more than the lock.
+    flock -w 45 8 || log "thaw: freeze still holds the lock after 45 s; thawing anyway"
+    log "=== thaw start"
+    if [ -f "$LIST" ]; then
+        while IFS= read -r u; do
+            [ -n "$u" ] || continue
+            systemctl --user thaw -- "$u" 2>/dev/null && n=$((n + 1))
+        done <"$LIST"
+    fi
+    # Sweep: anything still not "running" gets thawed too. (One show per unit:
+    # systemctl show does not print properties in the order asked for.)
+    local state
+    while IFS= read -r u; do
+        [ -n "$u" ] || continue
+        state="$(prop "$u" FreezerState)"
+        if [ -n "$state" ] && [ "$state" != running ]; then
+            systemctl --user thaw -- "$u" 2>/dev/null && log "sweep thawed $u ($state)"
+        fi
+    done < <(systemctl --user list-units --all --type=service,scope,slice --no-legend --plain 2>/dev/null | awk '{print $1}')
+    rm -f "$LIST" "$CUT"
+    log "=== thaw done ($n listed units thawed); $(vram)"
+}
+
+do_list() {
+    local u n mem playing
+    playing="$(sound_units)"
+    while IFS= read -r u; do
+        [ -n "$u" ] || continue
+        n="${u//\\x2d/-}"
+        mem="$(prop "$u" MemoryCurrent)"
+        [[ $mem =~ ^[0-9]+$ ]] || mem=0
+        if ! matches "$n" "${FREEZE_DENY[@]}" && matches "$n" "${FREEZE_ALLOW[@]}"; then
+            if grep -qxF -- "$u" <<<"$playing"; then
+                printf 'KEEP    %6s MB  %s (plays sound)\n' "$(mb "$mem")" "$u"
+            # if, not "&&": a 0 MB last unit must not make the whole list exit 1.
+            elif [ "$mem" -gt 0 ]; then printf 'FREEZE  %6s MB  %s\n' "$(mb "$mem")" "$u"; fi
+        elif matches "$n" "${RECLAIM_ONLY[@]}"; then
+            printf 'RECLAIM %6s MB  %s (keeps running)\n' "$(mb "$mem")" "$u"
+        fi
+    done < <(active_units)
+}
+
+do_check() {
+    # No list: never frozen (or thawed), so not "still frozen". An empty list
+    # means nothing matched: that is done, not thawed, so no re-freeze.
+    [ -f "$LIST" ] || return 1
+    [ -e "$CUT" ] && return 1    # stopped part-way: not everything is frozen
+    local u
+    while IFS= read -r u; do
+        [ -n "$u" ] || continue
+        systemctl --user is-active --quiet -- "$u" || continue   # app closed: fine
+        [ "$(prop "$u" FreezerState)" = frozen ] || return 1
+    done <"$LIST"
+    return 0
+}
+
+case "${1:-}" in
+    freeze) do_freeze ;;
+    thaw) do_thaw ;;
+    check) do_check ;;
+    list) do_list ;;
+    *) echo "usage: freezer freeze|thaw|check|list" >&2; exit 2 ;;
+esac

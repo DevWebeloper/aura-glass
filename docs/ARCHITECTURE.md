@@ -49,6 +49,29 @@ by the GUI and the adaptive worker:
 `--deps-only` installs missing dependencies and exits. The settings window
 hands it to a terminal because it needs `sudo`.
 
+The game mode add-on (`gamemode/`) is an opt-in root step, `apply_game_mode_keep_apps`
+in `lib/steps-gamemode.sh`. It runs only when `--game-mode-keep-apps` or
+`--no-game-mode-keep-apps` was typed or a memo holds the answer, and the
+resolver is typed flag, then memo, then nothing. Root is asked for in this
+order: `sudo -n`, `sudo` where a terminal can ask for a password, `pkexec`, else
+the command is printed for the user to run. `gamemode/install.sh --check-only`
+needs no root and says first whether the machine can take it. The stamp
+`game-mode-keep-apps-ref` (a hash of `gamemode/` minus `tests/`) decides
+whether a rerun installs again. If nothing is typed at the prompt, the machine
+is left as found and no stamp or "done" memo is written.
+
+The add-on is experimental, and turning it off must leave the machine as it was
+before. `gamemode/install.sh` backs up every file it replaces and records each
+file and directory it adds in a manifest. `undo.sh` puts each backup back
+atomically (copy beside, then `mv`), so a target is never missing. If any restore
+fails, it removes nothing, keeps the manifest and exits 1, so the caller keeps
+the user copy and the retry command still works. The user copy in
+`~/.local/share/game-mode-keep-apps` loses only the files `gamemode/` ships;
+anything else there stays. The combo unit is enabled only after the root part
+succeeded. `uninstall.sh` removes the add-on only when Aura Glass installed it
+(memo `1` or the stamp); a hand-installed add-on is left alone, with the undo
+command printed.
+
 
 ### Parts: what an update and an Apply run
 

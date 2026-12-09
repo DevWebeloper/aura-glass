@@ -55,6 +55,16 @@ run `install.sh`, whose `preflight` needs:
 
 Use a throwaway `HOME` as well. The checks don't need the real one.
 
+The game mode add-on has its own tests, outside the pre-commit suite. They are
+hermetic and need no root:
+
+```bash
+cd gamemode && python3 -m unittest discover -s tests
+```
+
+The extra scripts under `gamemode/tests/extra/` (`gm-tests/`, `gm-extra/`) are
+run one by one, as their own headers say.
+
 ---
 
 ## What each check asserts

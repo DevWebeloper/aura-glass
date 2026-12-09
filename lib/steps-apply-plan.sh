@@ -47,6 +47,7 @@ select_apply_actions() {
             --top-bar-icon|--no-top-bar-icon) _apply_add top-bar-icon ;;
             --game-mode-button|--no-game-mode-button) _apply_add game-mode-button ;;
             --game-mode-game-sound|--no-game-mode-game-sound|--game-mode-desktop-sound|--no-game-mode-desktop-sound) _apply_add game-mode-sound ;;
+            --game-mode-keep-apps|--no-game-mode-keep-apps) _apply_add game-mode-keep-apps ;;
             --app-blur-allow|--app-blur-allow=*|--app-blur-block|--app-blur-block=*) _apply_add app-blur ;;
             # The level is written twice: the GTK stylesheet's alpha (css) and
             # Blur My Shell's window actor opacity, which is all a browser or
@@ -108,7 +109,7 @@ select_apply_actions() {
 # Bump UPDATE_PLAN_SCHEMA to make every part out of date on the next update, for
 # a release that needs one whatever this table thinks.
 UPDATE_PLAN_SCHEMA=1
-UPDATE_PARTS=(theme extensions icons cursors fonts look icon-sync gui update-check wallpapers flatpak retired adaptive enable gdm)
+UPDATE_PARTS=(theme extensions icons cursors fonts look icon-sync gui update-check wallpapers flatpak retired adaptive gamemode enable gdm)
 # What an Apply may run itself: local, unprivileged and quick. The same steps a
 # retune has always run, which is what lets the window press it without warning
 # anyone. The rest can fetch or want root, so an Apply only reports them.
@@ -127,6 +128,7 @@ declare -A UPDATE_PART_FUNCS=(
     [flatpak]="flatpak_override"
     [retired]="remove_panel_blur_unit"
     [adaptive]="install_adaptive_performance"
+    [gamemode]="apply_game_mode_keep_apps"
     [enable]="enable_extensions"
     # The login screen is a copy of the theme and its sheets, so what changes
     # those changes it.
@@ -145,6 +147,9 @@ declare -A UPDATE_PART_FILES=(
     [wallpapers]="wallpapers/*"
     # extensions/ too: a retune installs the helper from this step.
     [adaptive]="bin/aura-glass-adaptive tools/aura_glass_adaptive.py systemd/aura-glass-adaptive.service extensions/*"
+    # The add-on's own files, tests/ included: a test edit only reruns a part
+    # that finds nothing to do (the root part has its own stamp).
+    [gamemode]="gamemode/*"
     [gdm]="bin/aura-glass-gdm-sync systemd/aura-glass-gdm-sync.service bin/aura-glass-gdm-layout systemd/aura-glass-gdm-layout.service bin/aura-glass-login-veil systemd/aura-glass-login-veil.conf css/* tokens/*"
 )
 # Installed by nothing, or read only through a part's functions: lib/ is hashed
@@ -316,12 +321,16 @@ update_part_present() {   # PART
             [ -x "$HOME/.local/bin/aura-glass-update" ]
             ;;
         adaptive) [ -x "$HOME/.local/bin/aura-glass-adaptive" ] ;;
+        gamemode) [ -e "$GAME_MODE_ADDON_LAUNCHER" ] ;;
     esac
 }
 
 update_part_wanted() {   # PART
     case "$1" in
         gdm) [ "${WANT_GDM:-0}" = 1 ] || [ "${WANT_GDM_MONITORS:-0}" = 1 ] ;;
+        # Only on a yes: no answer leaves the machine as found, and a no was
+        # already carried out by the run that was given it.
+        gamemode) [ "$(game_mode_keep_apps_choice)" = 1 ] ;;
     esac
 }
 
@@ -381,7 +390,8 @@ update_flags_are_plain() {
 }
 
 update_needs_root() {
-    [ -n "$(missing_cmds)" ] || update_is_stale gdm
+    [ -n "$(missing_cmds)" ] || update_is_stale gdm \
+        || { update_is_stale gamemode && game_mode_keep_apps_root_due && game_mode_check_only >/dev/null 2>&1; }
 }
 
 # Fills APPLY_ACTIONS and its reason as select_apply_actions does, with the
@@ -437,6 +447,7 @@ run_update_part() {   # PART
         flatpak) flatpak_override ;;
         retired) remove_panel_blur_unit ;;
         adaptive) install_adaptive_performance ;;
+        gamemode) apply_game_mode_keep_apps ;;
         enable) enable_extensions ;;
         gdm)
             if [ "${WANT_GDM_MONITORS:-0}" = 1 ]; then
@@ -496,7 +507,7 @@ run_selective_update() {
     _update_group cursors cursors
     _update_group fonts fonts
     _update_group look look
-    _update_group services icon-sync gui update-check wallpapers flatpak retired adaptive
+    _update_group services icon-sync gui update-check wallpapers flatpak retired adaptive gamemode
     _update_group enable enable
     _update_group gdm gdm
     progress_start verify
