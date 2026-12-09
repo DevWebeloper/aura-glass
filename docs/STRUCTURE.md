@@ -283,6 +283,7 @@ the subject of [CONSISTENCY.md](CONSISTENCY.md).
 | Mode drawers `modes/<mode>/*` | `seed_glass_mode`, `save_glass_mode_memos` (full runs only) | `load_glass_mode_memos`, `Settings()` (tints, levels), `apply_adaptive_blur restore` |
 | `glass-mode` | `remember_glass_mode` | `resolve_glass_mode`, `Settings()`, `apply_adaptive_blur` |
 | `app-blur-allow` / `-block` | `apply_app_blur` (installer, preview `app-blur`, window menu) | the same, plus `Settings()` |
+| `app-blur-block-offered` | `apply_app_blur` (real runs only, via `app_blur_offer_block`) | the same |
 | `adaptive-profile` | `aura-glass-adaptive profile`, `install_adaptive_performance` (seed `auto`) | worker, extension menu |
 | `adaptive-fullscreen-apps` | settings app (Per-app blur → games) | worker |
 | `adaptive-performance/*` | worker (`active`, `reason`), `apply_adaptive_blur` (`saved-mode-keys`) | worker, extension, `install_adaptive_performance` |

@@ -280,6 +280,7 @@ not adaptive).
 | `window-blur` | `0\|1` | `apply_app_blur` |
 | `app-blur-scope` | `all\|gtk\|none` | `apply_app_blur` |
 | `app-blur-allow`, `app-blur-block` | one wm_class pattern per line (wildcards). The settings window's own class is pinned to allow | `apply_app_blur` (installer, preview `app-blur`, window menu) |
+| `app-blur-block-offered` | each `APP_BLUR_BLOCK_ADDED` pattern (`*.exe`) already put on this machine's block list once, so removing it sticks | `apply_app_blur` (real runs only) |
 | `popup-blur` | `0\|1` (not written while blur is off) | `apply_popup_blur` |
 
 ### Mode drawers: `$C/modes/<frosted|performance>/`

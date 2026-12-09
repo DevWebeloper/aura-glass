@@ -1590,3 +1590,39 @@ cleanly, and every changed file passes `node --check`.
 - **Login screen install failed without Pillow (#23)** — `generate_gdm_wallpaper` imported PIL at the top of its script, so without Pillow it died before its ImageMagick fallback. `install_gdm` then `touch`ed an empty `aura-gdm.png`, reported the background as configured, and WhiteSur refused the empty file (`'-b' ERROR: Invalid image file.`), which ended the install. A wallpaper nothing could decode, or none set, ended the same way. `install_pillow` (lib/distro.sh) now installs Pillow from `install_gdm`, as a warning on failure: `python-pillow` on Arch, `python3-pillow` on Fedora, `python3-pil` on Debian and Ubuntu, `python3-Pillow` on openSUSE. Without Pillow both renderers still try ImageMagick, and when no picture can be made the login screen gets a plain dark one (`GDM_PLAIN_PNG`) and a warning. WhiteSur is also called with `-nd`: it darkened a copy of the picture the greeter never reads, and where ImageMagick was missing it installed it by itself, on Arch through `pacman -Syyu`. Checked in a fixture with Pillow and ImageMagick hidden and `sudo` and WhiteSur stubbed, not on a real login screen.
 - **Own icon theme replaced at every login (#23)** — `aura-glass-icon-sync` runs once when the session starts and pointed `icon-theme` at the remembered pack whatever the key held, so a theme picked in GNOME Tweaks lasted until the next login or light/dark switch. It now acts only when the key holds the pack or one of its halves, with or without the `Aura-Lucide--` overlay (`from_pack`). `AURA_GLASS_ICONS` still overrides. The same login also undid an accent change for a pack that follows the accent: the retune moved the key but only `install_icons` wrote the `icons` memo, so the old colour came back. `apply_icon_theme` writes it now. A full run or retune still sets the remembered pack; `--no-icons` is the answer that stops that too. Checked with a fixture `HOME` and a stubbed `gsettings`.
 - **Super+V froze the desktop** — Copyous handed every copied image to St whole (it only shrank those over 4096px) as a CSS `background-image`. St decodes that on the main thread the first time it is painted, and opening the dialog paints every card, visible or not. Measured in a headless shell with a real history of 203 entries, 53 of them images: the first open stalled 2.7 s and took 640 MB. `patches/copyous-lazy-previews.patch` (`patch_copyous_extension`) has a separate `gjs` process make 640px copies and sets one only when its card comes within half a page of the visible part. The first open then stalled 0.3 s and took 30 MB, a scroll through the whole list 0.1 s at worst. It was still slow to appear, because every open styles, lays out and paints all visible cards, on screen or not. The list now opens with 15 cards and adds 15 whenever its end comes near (scroll, arrow keys; End shows them all), so `open()` and the first paint take 95 ms instead of 450 ms the first time and 17 ms instead of 115 ms later. A card's search result is kept in `matches`, apart from `visible`. GdkPixbuf's async loader was tried first and still blocked the shell for up to 235 ms an image. Deleting an image, file or link entry deletes the small copy of its image. Without a `gjs` command the cards still load lazily, but whole, and images over 4096px show no preview. An edited extension is only read at login.
+
+## KI-52
+
+**Steam games drop to about 10 FPS with Blur My Shell on**
+([#29](https://github.com/DevWebeloper/aura-glass/issues/29)) (open; mitigated
+2026-12-09)
+
+**Symptom.** On the reporter's laptop (GNOME on an NVIDIA card, adaptive profile
+`full`, all-apps window blur) Steam games run at about 10 FPS; turning Blur My
+Shell off restores them.
+
+**What is known.** In all-apps mode every window not on the block list is
+blurred and made see-through by actor opacity, and one that covers its monitor
+without the fullscreen flag holds unredirect off (`sync_scanout` in
+`patches/blur-my-shell-static-maximized.patch`). Proton usually classes a game
+`steam_app_<id>`, which `*steam*` covers, but the reporter's game came up as
+`generalsonlinezh.exe`, which nothing matched; they had blocked it and two other
+`.exe` classes by hand. The `full` profile never hands the game to the adaptive
+worker, so nothing else turned its blur off.
+
+**What is not known.** The logs do not show the cause. Steam recorded no game
+during the minute Blur My Shell was off (2026-12-07 22:54–22:55), and the game
+sessions after the reporter's hand block were as short as before it. Whether
+the scanout hold, the blur, or something else costs the frames was not
+measured.
+
+**Mitigation.** `*.exe` is on the shipped block list (`APP_BLUR_BLOCK_DEFAULT`,
+`core.ini`), so no Wine/Proton window is blurred by default.
+`app_blur_offer_block` puts it on an existing machine's list once, on a real
+run only, and records it in `app-blur-block-offered` so taking it off sticks;
+an explicit `--app-blur-block` list is left as given. Checked with
+`check-app-blur-lists.sh` and a fixture run of `apply_app_blur` (adaptive,
+real, repeat, explicit empty). Not checked live.
+
+**Next.** A live run of the game with `--window-blur` off, then on with the game
+blocked, then with `sync_scanout` disabled, would separate the three.
