@@ -1125,11 +1125,52 @@ APP_BLUR_ALLOW_DEFAULT=(
 # self-compositing apps: browsers and Electron redraw constantly, so a blur
 # behind them is rebuilt constantly, and Plank and ding draw their own desktop
 # surfaces that a blur actor sits wrongly against.
+#
+# `*.exe` is Wine and Proton (issue #29). Proton usually classes a Steam game
+# steam_app_<id>, which `*steam*` already covers, but not every Wine window gets
+# that class: the reporter's Proton game and its launcher came up under their
+# executable names (generalsonlinezh.exe), and nothing here matched them. Under
+# enable-all such a window is blurred like any app: actor opacity makes the whole
+# frame see-through, a blur stays live behind it, and one covering its monitor
+# without the fullscreen flag also holds unredirect off (sync_scanout in
+# patches/blur-my-shell-static-maximized.patch). A Wine window draws opaque and
+# ignores the GTK stylesheet, so the blur buys it nothing to look at. The
+# reporter had already blocked three .exe classes by hand; this blocks them all.
+# Not measured: whether it is the whole of the reported frame-rate drop.
 APP_BLUR_BLOCK_DEFAULT=(
     '*chrome*' '*google-chrome*' '*chromium*' '*discord*' '*vesktop*'
     '*brave*' '*firefox*' '*code*' '*antigravity*' '*steam*' '*spotify*'
-    '*electron*' Plank com.desktop.ding Conky
+    '*electron*' Plank com.desktop.ding Conky '*.exe'
 )
+
+# Patterns added to APP_BLUR_BLOCK_DEFAULT after machines already had a memo.
+#
+# A default is only read when there is no memo, and every machine that has run
+# an earlier release has one, so a new default on its own reaches new installs
+# only. Each pattern here is put on an existing block list once, and the
+# pattern is written to app-blur-block-offered as it is, so a user who takes it
+# off again (the settings window, or "Blur This App", which drops a covering
+# wildcard) keeps it off. Unlike the settings-window pin below, this is a one-off
+# hand-over, not a rule the list is held to.
+APP_BLUR_BLOCK_ADDED=('*.exe')
+
+# Lines on stdin -> the same lines plus any APP_BLUR_BLOCK_ADDED pattern this
+# machine has not been given yet. A preview shows the addition but records
+# nothing, so the next real run still makes it.
+app_blur_offer_block() {
+    local offered="$CONF_DIR/app-blur-block-offered" lines pattern
+    lines="$(cat)"
+    for pattern in "${APP_BLUR_BLOCK_ADDED[@]}"; do
+        grep -qxF -- "$pattern" "$offered" 2>/dev/null && continue
+        grep -qixF -- "$pattern" <<< "$lines" \
+            || lines="$(printf '%s\n%s' "$lines" "$pattern")"
+        if remembering; then
+            mkdir -p "$CONF_DIR"
+            printf '%s\n' "$pattern" >> "$offered"
+        fi
+    done
+    printf '%s\n' "$lines"
+}
 
 # The settings window's own wm_class, which is blurred whenever anything is.
 #
@@ -1310,7 +1351,7 @@ apply_app_blur() {
     # this holding the settings window and nothing else, which is a list with
     # nothing of the user's on it rather than a list that ignored them.
     allow_lines="$(printf '%s\n' "$allow_lines" | app_blur_pin_allow)"
-    block_lines="$(printf '%s\n' "$block_lines" | app_blur_pin_block)"
+    block_lines="$(printf '%s\n' "$block_lines" | app_blur_offer_block | app_blur_pin_block)"
 
     allow="$(printf '%s\n' "$allow_lines" | app_blur_literal)"
     block="$(printf '%s\n' "$block_lines" | app_blur_literal)"
