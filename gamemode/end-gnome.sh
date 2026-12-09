@@ -222,16 +222,30 @@ fi
 
 # ---- 5. back to the game --------------------------------------------------------
 # GDM's greeter can take the screen once GNOME is gone, and it may do so a moment
-# later: keep putting the game back for 15 s.
+# later: keep putting the game back for 15 s. Except when the user asked for the
+# login screen themselves (the controller combo's swap hold touches login-requested
+# before asking GDM): that file newer than the start of this loop ends the pull-back,
+# or the game would be put straight back over the login screen they just opened.
+login_mark="$RT/login-requested"
+loop_start="$RT/.pullback-start"
+touch "$loop_start"
 activations=0
+asked=0
 for ((i = 0; i < 30; i++)); do
+    if [ "$login_mark" -nt "$loop_start" ]; then
+        asked=1
+        break
+    fi
     if [ "$(active_session)" != "$GAME" ]; then
         loginctl activate "$GAME" 2>/dev/null
         activations=$((activations + 1))
     fi
     sleep 0.5
 done
-if [ "$(active_session)" = "$GAME" ]; then
+rm -f "$loop_start"
+if [ "$asked" -eq 1 ]; then
+    log "GNOME ended; the login screen was asked for, not putting the game back (activated ${activations}x)"
+elif [ "$(active_session)" = "$GAME" ]; then
     log "GNOME ended; back to the game (activated ${activations}x)"
 else
     log "GNOME ended; the game screen did not come back (activated ${activations}x)"

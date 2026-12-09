@@ -3,6 +3,7 @@ import io
 import os
 import sys
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -223,7 +224,9 @@ class FakeLoginctl:
         out, err, rc = "", "", 0
         if cmd[:2] == ["loginctl", "show-session"]:
             props = [cmd[i + 1] for i, a in enumerate(cmd) if a == "-p"]
-            if cmd[2] in self.sessions:
+            if cmd[2] in self.sessions and "--value" in cmd:
+                out = self.sessions[cmd[2]].get(props[0], "") + "\n"
+            elif cmd[2] in self.sessions:
                 out = "".join("%s=%s\n" % (p, self.sessions[cmd[2]].get(p, "")) for p in reversed(props))
             else:
                 rc, err = 1, "Failed to get session properties: No session '%s' known\n" % cmd[2]
@@ -232,6 +235,8 @@ class FakeLoginctl:
             out = self.display + "\n"
         elif cmd[:2] == ["loginctl", "show-seat"]:
             out = self.active + "\n"
+        elif cmd[:2] == ["loginctl", "list-sessions"]:
+            out = "".join("%s 1000 u seat0 -\n" % sid for sid in self.sessions)
         elif cmd[:2] == ["loginctl", "activate"]:
             rc, err = self.activate_rc, "Failed to activate session %s: boom\n" % cmd[2] if self.activate_rc else ""
         return type("R", (), {"returncode": rc, "stdout": out, "stderr": err})()
@@ -243,12 +248,24 @@ class FakeLoginctl:
 class FakeOffer(FakeLoginctl):
     """FakeLoginctl plus systemctl is-active and gdbus, for the not-running path."""
 
-    def __init__(self, *a, unit="inactive", gdbus_out="(true,)\n", gdbus_rc=0, gdbus_err="", **kw):
+    def __init__(self, *a, unit="inactive", gdbus_out="(true,)\n", gdbus_rc=0, gdbus_err="",
+                 gamescope="inactive", busctl_rc=0, gdbus_moves=None, **kw):
         super().__init__(*a, **kw)
         self.unit, self.gdbus_out, self.gdbus_rc, self.gdbus_err = unit, gdbus_out, gdbus_rc, gdbus_err
+        self.gamescope, self.busctl_rc = gamescope, busctl_rc
+        self.gdbus_moves = gdbus_moves   # session that takes the screen when gdbus succeeds
         self.envs = []
 
     def __call__(self, cmd, **kw):
+        if cmd[:3] == ["systemctl", "--user", "is-active"]:
+            assert cmd[3] == "gamescope-session.target", cmd
+            self.calls.append(cmd)
+            return type("R", (), {"returncode": 0 if self.gamescope == "active" else 3,
+                                  "stdout": self.gamescope + "\n", "stderr": ""})()
+        if cmd[0] in ("busctl", "steam") or cmd[:3] == ["systemctl", "--user", "stop"]:
+            self.calls.append(cmd)
+            rc = self.busctl_rc if cmd[0] == "busctl" else 0
+            return type("R", (), {"returncode": rc, "stdout": "", "stderr": "denied\n" if rc else ""})()
         if cmd[0] == "systemctl":
             assert cmd == ["systemctl", "is-active", "game-mode-keep-apps.service"], cmd
             self.calls.append(cmd)
@@ -258,12 +275,18 @@ class FakeOffer(FakeLoginctl):
             self.calls.append(cmd)
             self.envs.append(kw.get("env"))
             self.timeouts = getattr(self, "timeouts", []) + [kw.get("timeout")]
+            if self.gdbus_rc == 0 and self.gdbus_moves:
+                self.active = self.gdbus_moves
             return type("R", (), {"returncode": self.gdbus_rc, "stdout": self.gdbus_out,
                                   "stderr": self.gdbus_err})()
         return super().__call__(cmd, **kw)
 
     def asked(self):
         return [c for c in self.calls if c[0] == "gdbus"]
+
+    def leaving(self):
+        """The old-style Game Mode switch steps, in the order they were run."""
+        return [c for c in self.calls if c[0] in ("busctl", "steam") or c[:3] == ["systemctl", "--user", "stop"]]
 
 
 class Resolve(unittest.TestCase):
@@ -414,15 +437,65 @@ class LongHold(unittest.TestCase):
             combo.act("swap", self.rt, self.root)
         self.assertEqual(fake.activated(), ["6"])
 
-    def test_swap_toward_gnome_with_no_gnome_session_reports(self):
+    def test_swap_with_no_gnome_session_opens_the_login_screen(self):
         self.running()
-        fake = FakeLoginctl({}, display="8", active="8")   # GNOME ended; Display is the game session
-        with mock.patch.object(combo.subprocess, "run", side_effect=fake):
+        fake = FakeOffer({}, display="8", active="8", gdbus_moves="c1")   # GNOME ended; Display is the game session
+        err = io.StringIO()
+        with mock.patch.object(combo.subprocess, "run", side_effect=fake), contextlib.redirect_stderr(err):
             combo.act("swap", self.rt, self.root)
+        self.assertEqual(fake.asked(), [[
+            "gdbus", "call", "--system", "--dest", "org.gnome.DisplayManager",
+            "--object-path", "/org/gnome/DisplayManager/LocalDisplayFactory",
+            "--method", "org.gnome.DisplayManager.LocalDisplayFactory.CreateTransientDisplay"]])
         self.assertEqual(fake.activated(), [])
-        self.assertIn("combo: no GNOME session (it was ended); log in again when you leave game mode",
-                      self.report())
+        self.assertIn("combo: no GNOME session; showing the login screen", self.report())
         self.assertEqual(len(self.report().splitlines()), 1)
+        self.assertIn("GDM showed the login screen", err.getvalue())
+        self.assertTrue((self.rt / "login-requested").exists())   # end-gnome.sh stops pulling back
+
+    def test_gdm_yes_but_screen_stays_falls_back_to_a_greeter(self):
+        self.running()
+        fake = FakeOffer({"c3": {"Class": "greeter", "Seat": "seat0", "State": "online"}}, display="8", active="8")
+        err = io.StringIO()
+        with mock.patch.object(combo.subprocess, "run", side_effect=fake), mock.patch.object(combo.time, "sleep") as nap, \
+                contextlib.redirect_stderr(err):
+            combo.act("swap", self.rt, self.root)
+        self.assertEqual(nap.call_count, combo.LOGIN_POLL)
+        self.assertEqual(fake.activated(), ["c3"])
+        self.assertIn("the screen stayed on the game", err.getvalue())
+        self.assertIn("activated the greeter session c3", err.getvalue())
+
+    def test_login_screen_falls_back_to_an_existing_greeter(self):
+        self.running()
+        greeter = {"Class": "greeter", "Seat": "seat0", "Type": "wayland", "State": "online", "User": "gdm"}
+        sessions = {"c1": dict(greeter, Seat="seat1"), "c2": dict(greeter, Class="user"), "c3": greeter}
+        fake = FakeOffer(sessions, display="8", active="8", gdbus_rc=1, gdbus_err="Error: not allowed")
+        err = io.StringIO()
+        with mock.patch.object(combo.subprocess, "run", side_effect=fake), contextlib.redirect_stderr(err):
+            combo.act("swap", self.rt, self.root)
+        self.assertEqual(fake.activated(), ["c3"])
+        self.assertIn("CreateTransientDisplay failed: Error: not allowed", err.getvalue())
+        self.assertIn("combo: no GNOME session; showing the login screen", self.report())
+
+    def test_login_screen_failure_is_logged_not_raised(self):
+        self.running()
+        for fake in (FakeOffer({}, display="8", active="8", gdbus_rc=1, gdbus_err="nope"),
+                     FakeOffer({"c3": {"Class": "greeter", "Seat": "seat0", "State": "online"}},
+                               display="8", active="8", gdbus_rc=1, gdbus_err="nope", activate_rc=1)):
+            err = io.StringIO()
+            with mock.patch.object(combo.subprocess, "run", side_effect=fake), contextlib.redirect_stderr(err):
+                combo.run_action("swap", self.rt, self.root)
+            self.assertIn("could not show the login screen", err.getvalue())
+        self.assertEqual(self.report().count("could not show the login screen"), 2)
+        self.assertNotIn("showing the login screen\n", self.report())
+
+    def test_login_screen_survives_missing_tools(self):
+        self.running()
+        err = io.StringIO()
+        with mock.patch.object(combo.subprocess, "run", side_effect=OSError("no gdbus")), \
+                contextlib.redirect_stderr(err):
+            combo.open_login_screen(self.rt, "8")
+        self.assertIn("could not show the login screen", err.getvalue())
 
     def test_swap_toward_game_still_works_with_no_gnome_session(self):
         self.running()
@@ -689,6 +762,172 @@ class GapTest(unittest.TestCase):
         self.assertEqual(t.decided_at, 11.5)
         self.assertIsNone(hold(t, 20, 20.5))             # a short hold does not move it
         self.assertEqual(t.decided_at, 11.5)
+
+
+class OldStyleGameMode(unittest.TestCase):
+    """act() with keep-apps game mode not running while the CachyOS Steam session
+    (gamescope) is on screen: "swap" does Steam's "Switch to Desktop" for GNOME."""
+    def act(self, kind, fake, state=None):
+        # the switch runs in a daemon thread: wait for it inside the patch
+        err = io.StringIO()
+        with mock.patch.object(combo.subprocess, "run", side_effect=fake), contextlib.redirect_stderr(err):
+            combo.act(kind, self.rt, self.root)
+            if combo._leave_thread is not None:
+                combo._leave_thread.join(5)
+        return err.getvalue()
+
+    def setUp(self):
+        OfferGameMode.setUp(self)
+        combo._leave_thread = None
+        gnome_file = Path(self.tmp.name, "gnome.desktop")
+        gnome_file.write_text("[Desktop Entry]\n")
+        self.gnome_file = gnome_file
+        p = mock.patch.object(combo, "GNOME_SESSION_FILE", gnome_file)
+        p.start()
+        self.addCleanup(p.stop)
+
+    def steam(self, **kw):
+        return FakeOffer({"2": FakeLoginctl.gnome(Desktop="gamescope")}, active="2", gamescope="active", **kw)
+
+    def scope(self, cmdlines, sid="2", **kw):
+        """An empty-Desktop session (as GNOME reports here) whose scope holds
+        processes with these command lines, in fake cgroup and proc trees."""
+        root = Path(self.tmp.name, "fs")
+        cg = root / "cg" / "user.slice" / ("user-%d.slice" % os.getuid()) / ("session-%s.scope" % sid)
+        cg.mkdir(parents=True, exist_ok=True)
+        (cg / "cgroup.procs").write_text("".join("%d\n" % (100 + i) for i in range(len(cmdlines))))
+        for i, c in enumerate(cmdlines):
+            (root / "proc" / str(100 + i)).mkdir(parents=True, exist_ok=True)
+            (root / "proc" / str(100 + i) / "cmdline").write_bytes(c.replace(" ", "\0").encode())
+        for name, path in (("CGROUP_ROOT", root / "cg"), ("PROC_ROOT", root / "proc")):
+            p = mock.patch.object(combo, name, path)
+            p.start()
+            self.addCleanup(p.stop)
+        return FakeOffer({sid: FakeLoginctl.gnome(Scope="session-%s.scope" % sid)}, active=sid,
+                         gamescope="active", **kw)
+
+    def test_swap_switches_to_gnome_in_order_and_never_asks_the_helper(self):
+        fake = self.steam()
+        err = self.act("swap", fake)
+        self.assertEqual(fake.leaving(), [
+            ["busctl", "--system", "call", "org.freedesktop.Accounts",
+             "/org/freedesktop/Accounts/User%d" % os.getuid(), "org.freedesktop.Accounts.User",
+             "SetSession", "s", "gnome"],
+            ["steam", "-shutdown"],
+            ["systemctl", "--user", "stop", "gamescope-session.target"]])
+        self.assertEqual(fake.asked(), [])
+        self.assertEqual(err.count("old-style Game Mode: "), 3)
+
+    def test_empty_desktop_with_the_gamescope_wrapper_in_the_scope_counts(self):
+        fake = self.scope(["/usr/lib/gdm-wayland-session start-gamescope-session", "/usr/bin/gamescope"])
+        self.act("swap", fake)
+        self.assertEqual(len(fake.leaving()), 3)
+        self.assertEqual(fake.asked(), [])
+
+    def test_empty_desktop_with_a_gnome_scope_never_counts(self):
+        fake = self.scope(["/usr/lib/gdm-wayland-session gnome-session --session=gnome", "/usr/bin/gnome-shell"])
+        self.act("swap", fake)
+        self.assertEqual(fake.leaving(), [])
+        self.assertEqual(len(fake.asked()), 1)
+
+    def test_unreadable_cgroup_does_nothing_new(self):
+        fake = self.scope(["start-gamescope-session"])
+        (Path(self.tmp.name, "fs/proc/100/cmdline")).unlink()
+        self.act("swap", fake)
+        self.assertEqual(fake.leaving(), [])
+        fake = FakeOffer({"2": FakeLoginctl.gnome(Scope="session-9.scope")}, active="2", gamescope="active")
+        self.act("swap", fake)     # the scope's cgroup.procs does not exist
+        self.assertEqual(fake.leaving(), [])
+
+    def test_only_the_wrapper_name_matches_not_a_substring(self):
+        fake = self.scope(["bash /home/u/my-gamescope-session-notes.sh", "/usr/bin/gnome-shell",
+                           "/usr/bin/vim /home/u/start-gamescope-session.txt"])
+        self.act("swap", fake)
+        self.assertEqual(fake.leaving(), [])
+        self.assertEqual(len(fake.asked()), 1)
+
+    def test_wrapper_as_argv0_or_argv1_with_a_path_matches(self):
+        for cmd in ("/usr/bin/start-gamescope-session", "/usr/bin/bash /usr/bin/gamescope-session"):
+            fake = self.scope([cmd])
+            self.act("swap", fake)
+            self.assertEqual(len(fake.leaving()), 3, cmd)
+
+    def test_an_unreadable_process_is_skipped_not_fatal(self):
+        fake = self.scope(["/usr/bin/gnome-shell", "/usr/lib/gdm-wayland-session start-gamescope-session"])
+        (Path(self.tmp.name, "fs/proc/100/cmdline")).unlink()    # exited between the two reads
+        self.act("swap", fake)
+        self.assertEqual(len(fake.leaving()), 3)
+
+    def test_a_second_request_while_one_runs_is_ignored(self):
+        fake = self.steam()
+        gate, started = threading.Event(), threading.Event()
+
+        def slow(cmd, **kw):
+            if cmd[0] == "busctl":
+                started.set()
+                gate.wait(5)
+            return fake(cmd, **kw)
+        err = io.StringIO()
+        with mock.patch.object(combo.subprocess, "run", side_effect=slow), contextlib.redirect_stderr(err):
+            combo.act("swap", self.rt, self.root)            # returns while busctl is still waiting
+            self.assertTrue(started.wait(5))
+            combo.act("swap", self.rt, self.root)
+            gate.set()
+            combo._leave_thread.join(5)
+        self.assertEqual(err.getvalue().count("already running"), 1)
+        self.assertEqual(len([c for c in fake.leaving() if c[0] == "busctl"]), 1)
+
+    def test_busy_game_unit_never_leaves_old_style(self):
+        for unit in ("active", "activating", "deactivating"):
+            fake = self.steam(unit=unit)
+            self.act("swap", fake)
+            self.assertEqual(fake.leaving(), [])
+            self.assertNotIn(["systemctl", "--user", "is-active", "gamescope-session.target"], fake.calls)
+
+    def test_gnome_on_screen_with_the_target_inactive_asks_the_helper(self):
+        fake = FakeOffer({"4": FakeLoginctl.gnome(Desktop="gnome")}, active="4")
+        self.act("swap", fake)
+        self.assertEqual(fake.leaving(), [])
+        self.assertEqual(len(fake.asked()), 1)
+
+    def test_gnome_on_screen_with_the_shared_target_active_asks_the_helper(self):
+        fake = FakeOffer({"4": FakeLoginctl.gnome(Desktop="gnome")}, active="4", gamescope="active")
+        self.act("swap", fake)
+        self.assertEqual(fake.leaving(), [])
+        self.assertEqual(len(fake.asked()), 1)
+
+    def test_long_hold_does_nothing_new(self):
+        fake = self.steam(gdbus_rc=1, gdbus_err="ServiceUnknown")
+        self.act("long", fake)
+        self.assertEqual(fake.leaving(), [])
+        self.assertNotIn(["systemctl", "--user", "is-active", "gamescope-session.target"], fake.calls)
+
+    def test_no_gnome_session_file_does_nothing(self):
+        self.gnome_file.unlink()
+        fake = self.steam()
+        err = self.act("swap", fake)
+        self.assertEqual(fake.leaving(), [])
+        self.assertIn("gnome.desktop is missing", err)
+
+    def test_failed_save_leaves_the_steam_session_alone(self):
+        fake = self.steam(busctl_rc=1)
+        err = self.act("swap", fake)
+        self.assertEqual([c[0] for c in fake.leaving()], ["busctl"])
+        self.assertIn("left the Steam session as it is", err)
+
+    def test_missing_tools_are_logged_not_raised(self):
+        fake = self.steam()
+
+        def run(cmd, **kw):
+            if cmd[0] == "steam":
+                raise OSError("no steam")
+            return fake(cmd, **kw)
+        err = io.StringIO()
+        with mock.patch.object(combo.subprocess, "run", side_effect=run), contextlib.redirect_stderr(err):
+            combo.act("swap", self.rt, self.root)
+            combo._leave_thread.join(5)
+        self.assertIn("could not close Steam", err.getvalue())
+        self.assertEqual(fake.leaving()[-1], ["systemctl", "--user", "stop", "gamescope-session.target"])
 
 
 class WhyNothing(unittest.TestCase):

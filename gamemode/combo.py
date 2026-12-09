@@ -7,10 +7,19 @@ Decided on RELEASE (when either button comes up), by how long BOTH were down:
   5 s or more     LONG: "End GNOME": starts end-gnome.sh as the user unit
                   game-mode-end-gnome (only while game mode runs). It shows GNOME,
                   asks, and on "End GNOME" logs GNOME out to free its memory.
+Swap with game mode running but GNOME ended (no GNOME session exists): the
+combo shows GDM's login screen (like "Switch User") so you can log in to a new
+GNOME while the game keeps running. If GDM refuses, it activates an existing
+greeter session instead. With the login screen already on screen, swap goes back
+to the game as before.
 Game mode NOT running: both holds ask the Aura Glass Helper (D-Bus AskGameMode)
 to open its game mode dialog, same as the Quick Settings button. Only when the
 game unit is fully down (inactive, failed or unknown) and a GNOME session is on
 the screen (not a tty login, not the login screen). Nothing else happens.
+Old-style Game Mode (the CachyOS Steam session, gamescope, no keep-apps game
+mode): the "swap" hold does what Steam's "Switch to Desktop" does, but for GNOME:
+saves GNOME as the user's session, closes Steam and stops the gamescope session,
+so the login manager then starts GNOME. The "long" hold does nothing there.
 The decision waits DEBOUNCE_S after the release: a contact bounce (both buttons
 down again within that time) continues the same hold instead of ending it, so one
 long press can't turn into "swap to GNOME" and straight "swap back".
@@ -21,6 +30,7 @@ import os
 import select
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -156,7 +166,7 @@ def _show_session(sid):
     unknown (loginctl then fails and prints nothing)."""
     try:
         out = subprocess.run(["loginctl", "show-session", sid, "-p", "Type", "-p", "Class",
-                              "-p", "Remote", "-p", "State", "-p", "User"],
+                              "-p", "Remote", "-p", "State", "-p", "User", "-p", "Seat", "-p", "Desktop"],
                              capture_output=True, text=True, timeout=5).stdout
     except (OSError, subprocess.SubprocessError):
         return {}
@@ -195,6 +205,22 @@ def resolve_gnome_session(recorded, game):
         return ""
     if display != recorded and is_gnome_session(display, game):
         return display
+    return ""
+
+
+def find_greeter_session():
+    """The id of a greeter (GDM login screen) session on seat0, or "". Why a list:
+    the greeter has no fixed id. Never raises."""
+    try:
+        out = subprocess.run(["loginctl", "list-sessions", "--no-legend"],
+                             capture_output=True, text=True, timeout=5).stdout
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    for line in out.splitlines():
+        sid = line.split()[0] if line.split() else ""
+        info = _show_session(sid) if sid else {}
+        if info.get("Class") == "greeter" and info.get("Seat") == "seat0" and info.get("State") in ("active", "online"):
+            return sid
     return ""
 
 
@@ -297,23 +323,206 @@ def ask_game_mode():
     return True
 
 
-def offer_game_mode():
+GAMESCOPE_TARGET = "gamescope-session.target"   # the user target of CachyOS's Steam session
+GNOME_SESSION_FILE = Path("/usr/share/wayland-sessions/gnome.desktop")
+ACCOUNTS = "org.freedesktop.Accounts"
+
+
+CGROUP_ROOT = Path("/sys/fs/cgroup")
+PROC_ROOT = Path("/proc")
+
+
+SESSION_WRAPPERS = ("start-gamescope-session", "gamescope-session")
+
+
+def _runs_gamescope_session(sid):
+    """True if a process in the session's own scope is the CachyOS session wrapper:
+    its argv[0] or argv[1] has the basename start-gamescope-session or
+    gamescope-session (GDM starts it as `gdm-wayland-session start-gamescope-session`;
+    argv[1] too because the wrapper is a script). Why not a substring anywhere: a
+    GNOME process may merely have such a name in an argument (an editor opening
+    my-gamescope-session-notes.sh). A scope-level read error is False (nothing is
+    done); a process that vanished or can't be read is skipped, the scan goes on."""
+    try:
+        scope = subprocess.run(["loginctl", "show-session", sid, "-p", "Scope", "--value"],
+                               capture_output=True, text=True, timeout=5).stdout.strip()
+        if not scope:
+            return False
+        pids = (CGROUP_ROOT / "user.slice" / ("user-%d.slice" % os.getuid()) / scope / "cgroup.procs").read_text().split()
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return False
+    for pid in pids:
+        try:
+            argv = (PROC_ROOT / pid / "cmdline").read_text().split("\0")
+        except (OSError, ValueError):
+            continue
+        if any(os.path.basename(a) in SESSION_WRAPPERS for a in argv[:2]):
+            return True
+    return False
+
+
+def is_old_style_game_mode(sid):
+    """The screen shows the CachyOS Steam session (gamescope). It has the same
+    shape as a GNOME session, so more is needed: its user target is active AND the
+    session is really the Steam one, by logind's Desktop == "gamescope" or by the
+    session wrapper running in its scope. Why not the target alone: the user manager
+    is shared by all of this user's sessions, so the target can be active while GNOME
+    is on screen. Why not an empty Desktop: logind reports an empty Desktop for the
+    real GNOME session on this machine, so empty never counts."""
+    if not is_gnome_session(sid, ""):
+        return False
+    try:
+        r = subprocess.run(["systemctl", "--user", "is-active", GAMESCOPE_TARGET],
+                           capture_output=True, text=True, timeout=5)
+    except (OSError, subprocess.SubprocessError) as e:
+        log("systemctl is-active %s failed: %r" % (GAMESCOPE_TARGET, e))
+        return False
+    if r.stdout.strip() != "active":
+        return False
+    return _show_session(sid).get("Desktop") == "gamescope" or _runs_gamescope_session(sid)
+
+
+def leave_old_style_game_mode():
+    """What CachyOS's steamos-session-select does for "plasma" (Steam's own
+    "Switch to Desktop"), for GNOME: save GNOME as the user's session, close Steam,
+    stop the gamescope session; the login manager then starts the saved session.
+    Nothing is stopped unless saving the session worked (else it would just log
+    in to the Steam session again). Each step is logged; never raises."""
+    if not GNOME_SESSION_FILE.exists():
+        log("swap ignored: old-style Game Mode, but %s is missing (no GNOME session to switch to)"
+            % GNOME_SESSION_FILE)
+        return
+    uid = os.getuid()
+    steps = (
+        ("save GNOME as the session", 10,
+         ["busctl", "--system", "call", ACCOUNTS, "/org/freedesktop/Accounts/User%d" % uid,
+          ACCOUNTS + ".User", "SetSession", "s", "gnome"], True),
+        ("close Steam", 20, ["steam", "-shutdown"], False),
+        ("stop the Steam session", 20, ["systemctl", "--user", "stop", GAMESCOPE_TARGET], False),
+    )
+    for what, timeout, cmd, must in steps:
+        try:
+            r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+            ok, why = r.returncode == 0, r.stderr.strip() or "rc %d" % r.returncode
+        except (OSError, subprocess.SubprocessError) as e:
+            ok, why = False, repr(e)
+        if ok:
+            log("old-style Game Mode: %s: done" % what)
+        elif must:
+            log("old-style Game Mode: could not %s: %s; left the Steam session as it is" % (what, why))
+            return
+        else:
+            log("old-style Game Mode: could not %s: %s (going on)" % (what, why))
+
+
+_leave_lock = threading.Lock()
+_leave_thread = None
+
+
+def leave_old_style_in_background():
+    """leave_old_style_game_mode() in a daemon thread, one at a time. Why: its steps
+    wait up to 50 s (Steam closing) and the evdev loop must keep reading the pad,
+    or the queue overflows and a press is lost. A second request while one runs is
+    logged and ignored."""
+    global _leave_thread
+    if not _leave_lock.acquire(blocking=False):
+        log("swap ignored: the switch from the old-style Game Mode is already running")
+        return
+
+    def work():
+        try:
+            leave_old_style_game_mode()
+        except Exception as e:   # never die on one action
+            log("old-style Game Mode switch failed: %r" % e)
+        finally:
+            _leave_lock.release()
+    _leave_thread = threading.Thread(target=work, daemon=True)
+    _leave_thread.start()
+
+
+def offer_game_mode(kind):
     """Game mode is not running: open the Helper's dialog, if the game unit is
     fully down and the screen shows a GNOME session. The state file is no help
     here (it can be missing while the unit starts), so ask systemd. Nothing is
-    written to report.txt: it lives in the game mode runtime dir."""
+    written to report.txt: it lives in the game mode runtime dir. A "swap" while
+    the old-style Game Mode (CachyOS Steam session) is on screen goes to GNOME
+    instead (leave_old_style_game_mode)."""
     state = game_unit_state()
     if state not in UNIT_DOWN:
         log("press ignored: game mode is starting or stopping (unit is %s); try again in a moment"
             % (state or "not answering"))
         return
     active = active_session()
+    # Old-style FIRST: a gamescope session is also wayland + Class=user + this uid,
+    # so is_gnome_session() would take it for GNOME and ask a Helper that is not there.
+    if kind == "swap" and is_old_style_game_mode(active):
+        leave_old_style_in_background()
+        return
     if not is_gnome_session(active, ""):
         # a tty login or the login screen: not ours to ask on
         log("press ignored: game mode is not running and the screen is not on a GNOME session (session %s)"
             % (active or "none"))
         return
     ask_game_mode()    # silent when the dialog opened: the user sees it
+
+
+LOGIN_POLL = 12        # looks at the active session after GDM said yes ...
+LOGIN_POLL_S = 0.25    # ... this far apart: 3 s in all
+
+
+def open_login_screen(rt, game):
+    """Show GDM's login screen so the user can log in to a new GNOME while the game
+    keeps running (End GNOME left no GNOME session). First what "Switch User" does
+    (gdmflexiserver): CreateTransientDisplay on GDM's LocalDisplayFactory; GDM
+    reuses or starts a greeter and switches to it. GDM answering yes does not mean
+    the screen moved, so the active session is watched for 3 s; if it is still the
+    game, or GDM said no, activate a greeter session that already exists.
+    login-requested is touched first: end-gnome.sh stops putting the game back once
+    it is newer than its pull-back loop. Logs and reports, never raises."""
+    try:
+        (Path(rt) / "login-requested").touch()
+    except OSError as e:
+        log("login-requested: %s" % e)
+    try:
+        r = subprocess.run(["gdbus", "call", "--system", "--dest", "org.gnome.DisplayManager",
+                            "--object-path", "/org/gnome/DisplayManager/LocalDisplayFactory",
+                            "--method", "org.gnome.DisplayManager.LocalDisplayFactory.CreateTransientDisplay"],
+                           capture_output=True, text=True, timeout=10)
+        why = r.stderr.strip() or "rc %d" % r.returncode
+        ok = r.returncode == 0
+    except (OSError, subprocess.SubprocessError) as e:
+        ok, why = False, repr(e)
+    if ok:
+        for _ in range(LOGIN_POLL):
+            try:
+                # "" means loginctl failed or said nothing: not proof the screen moved
+                a = active_session()
+                moved = bool(a) and a != game
+            except (OSError, subprocess.SubprocessError):
+                moved = False
+            if moved:
+                log("swap: no GNOME session; GDM showed the login screen")
+                report(rt, "combo: no GNOME session; showing the login screen")
+                return
+            time.sleep(LOGIN_POLL_S)
+        why = "GDM answered but the screen stayed on the game"
+    log("CreateTransientDisplay failed: %s" % why)
+    try:
+        greeter = find_greeter_session()
+        r = subprocess.run(["loginctl", "activate", greeter], capture_output=True, text=True,
+                           timeout=10) if greeter else None
+    except (OSError, subprocess.SubprocessError) as e:
+        greeter, r, why = "", None, repr(e)
+    if r is not None and r.returncode == 0:
+        log("swap: no GNOME session; activated the greeter session %s" % greeter)
+        report(rt, "combo: no GNOME session; showing the login screen")
+        return
+    if r is not None:
+        why = r.stderr.strip() or "rc %d" % r.returncode
+    elif not greeter:
+        why += "; no greeter session found"
+    log("could not show the login screen: %s" % why)
+    report(rt, "combo: no GNOME session and could not show the login screen: %s" % why)
 
 
 def end_gnome(rt):
@@ -341,7 +550,7 @@ def act(kind, rt, root_state):
     # when there is none, so skip the loginctl calls here.
     ids = read_ids(rt, root_state, resolve=(lambda recorded, game: "") if kind == "long" else resolve_gnome_session)
     if ids is None:
-        offer_game_mode()   # game mode is not running: offer to start it, no error
+        offer_game_mode(kind)   # game mode is not running: offer to start it, no error
         return
     game, gnome = ids
     if kind == "long":
@@ -350,9 +559,11 @@ def act(kind, rt, root_state):
     active = active_session()
     target = pick_target(active, game, gnome)
     if not target:
-        # GNOME was ended and nobody logged in again: the screen is on the game
-        log("swap ignored: no GNOME session to show (it was ended)")
-        report(rt, "combo: no GNOME session (it was ended); log in again when you leave game mode")
+        # GNOME was ended and nobody logged in again: the screen is on the game.
+        # Open the login screen so the user can log in to a new GNOME; the game
+        # keeps running, and when game mode ends the stop path finds that GNOME
+        # through the user's Display session.
+        open_login_screen(rt, game)
         return
     r = subprocess.run(["loginctl", "activate", target], capture_output=True, text=True, timeout=10)
     if r.returncode == 0:

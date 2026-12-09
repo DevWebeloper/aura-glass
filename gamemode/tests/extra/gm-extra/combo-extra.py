@@ -855,8 +855,9 @@ class Act(unittest.TestCase):
         with mock.patch.dict(os.environ, {"PATH": path}), contextlib.redirect_stderr(io.StringIO()):
             combo.act("swap", self.h.rt, self.h.root)
         self.assertEqual(calls(s, "loginctl activate"), [])
-        self.assertIn("combo: no GNOME session (it was ended); log in again when you leave game mode",
-                      self.report())
+        # gdbus and loginctl list-sessions are not on the stub PATH: the login screen
+        # fails closed, is reported, and nothing else is touched
+        self.assertIn("combo: no GNOME session and could not show the login screen", self.report())
 
     def test_closing_and_remote_sessions_are_rejected(self):
         for over in ({"State": "closing"}, {"Remote": "yes"}):
