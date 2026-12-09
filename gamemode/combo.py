@@ -583,11 +583,31 @@ def run_action(kind, rt, root_state):
         log("action %s failed: %r" % (kind, e))
 
 
+def state_dirs():
+    rt = Path(os.environ.get("XDG_RUNTIME_DIR", "/run/user/%d" % os.getuid())) / "game-mode-keep-apps"
+    return rt, Path("/run/game-mode-keep-apps")
+
+
+def swap_once():
+    """steamos-session-select calls this (--swap) for Steam's "Switch to Desktop":
+    the same swap as View+Menu, once, without the pad loop. Exit code: 0 the swap
+    ran, 3 game mode is not running (that script then closes Steam as before; no
+    offer dialog here, nobody pressed the combo), 1 it failed."""
+    rt, root_state = state_dirs()
+    try:
+        if read_ids(rt, root_state) is None:
+            return 3
+        act("swap", rt, root_state)
+    except Exception as e:
+        log("swap failed: %r" % (e,))
+        return 1
+    return 0
+
+
 def main():
     import evdev
     from evdev import ecodes
-    rt = Path(os.environ.get("XDG_RUNTIME_DIR", "/run/user/%d" % os.getuid())) / "game-mode-keep-apps"
-    root_state = Path("/run/game-mode-keep-apps")
+    rt, root_state = state_dirs()
     devs = {}   # path -> (InputDevice, ComboTracker)
     not_pads = {}   # path -> node identity: opened once, found not to be a pad
     gap = Gap()
@@ -717,4 +737,6 @@ def main():
 
 
 if __name__ == "__main__":
+    if sys.argv[1:] == ["--swap"]:
+        sys.exit(swap_once())
     main()

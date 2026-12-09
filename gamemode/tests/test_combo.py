@@ -930,6 +930,50 @@ class OldStyleGameMode(unittest.TestCase):
         self.assertEqual(fake.leaving()[-1], ["systemctl", "--user", "stop", "gamescope-session.target"])
 
 
+class SwapCli(unittest.TestCase):
+    """combo.py --swap (swap_once), what steamos-session-select runs for Steam's
+    "Switch to Desktop": exit 0 swapped, 3 game mode not running, 1 failed."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.rt = Path(self.tmp.name, "rt"); self.rt.mkdir()
+        self.root = Path(self.tmp.name, "root"); self.root.mkdir()
+        self.addCleanup(self.tmp.cleanup)
+        p = mock.patch.object(combo, "state_dirs", return_value=(self.rt, self.root))
+        p.start()
+        self.addCleanup(p.stop)
+
+    def swap(self, fake):
+        with mock.patch.object(combo.subprocess, "run", side_effect=fake), \
+                mock.patch.object(combo, "offer_game_mode") as offer, contextlib.redirect_stderr(io.StringIO()):
+            return combo.swap_once(), offer
+
+    def test_running_swaps_to_gnome_and_exits_0(self):
+        (self.rt / "state").write_text("running\n")
+        (self.rt / "game-session").write_text("8\n")
+        (self.root / "gnome-session").write_text("4\n")
+        fake = FakeLoginctl({"4": FakeLoginctl.gnome()}, active="8")
+        rc, offer = self.swap(fake)
+        self.assertEqual(rc, 0)
+        self.assertEqual(fake.activated(), ["4"])
+        offer.assert_not_called()
+
+    def test_not_running_exits_3_and_offers_nothing(self):
+        (self.rt / "state").write_text("ended\n")
+        fake = FakeLoginctl({"4": FakeLoginctl.gnome()}, active="4")
+        rc, offer = self.swap(fake)
+        self.assertEqual(rc, 3)
+        self.assertEqual(fake.calls, [])
+        offer.assert_not_called()
+
+    def test_exception_exits_1(self):
+        (self.rt / "state").write_text("running\n")
+        (self.rt / "game-session").write_text("8\n")
+        (self.root / "gnome-session").write_text("4\n")
+        rc, _ = self.swap(mock.Mock(side_effect=OSError("no loginctl")))
+        self.assertEqual(rc, 1)
+
+
 class WhyNothing(unittest.TestCase):
     """A press that does nothing says why in the journal (stderr)."""
     setUp, act, gnome = OfferGameMode.setUp, OfferGameMode.act, OfferGameMode.gnome

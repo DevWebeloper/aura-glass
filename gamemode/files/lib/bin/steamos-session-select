@@ -6,11 +6,19 @@
 # Steam's "Switch to Desktop" runs "steamos-session-select plasma". The stock
 # script runs pkexec (no agent on tty3: it fails, set -e stops the script before
 # Steam is told to quit, and Steam waits forever) and stops
-# gamescope-session.target. Here: no pkexec, no targets. Tell Steam to quit;
-# Steam exiting ends gamescope, the launcher and the unit, which brings GNOME back.
-# If Steam has not quit after 40 s, end gamescope ourselves.
+# gamescope-session.target. Here: no pkexec, no targets.
+# The menu does what the controller's View+Menu hold does: GNOME comes to the
+# screen and Steam and the game keep running (combo.py --swap). Why: the user
+# expects the menu entry to match the pad; ending game mode is the game mode
+# button in GNOME's Quick Settings.
+# Fallback when combo.py is missing, game mode is not running or the swap fails:
+# tell Steam to quit; Steam exiting ends gamescope, the launcher and the unit,
+# which brings GNOME back. If Steam has not quit after 40 s, end gamescope ourselves.
 set -u
 RT="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/game-mode-keep-apps"
+# HOME from the passwd entry if the session did not set it: set -u would
+# otherwise stop the script and Steam would wait forever.
+COMBO="${HOME:-$(getent passwd "$(id -u)" | cut -d: -f6)}/.local/share/game-mode-keep-apps/combo.py"
 
 leave() {
     logger -t game-mode-keep-apps -- "steamos-session-select $*: leaving game mode"
@@ -27,8 +35,24 @@ leave() {
     exit 0
 }
 
+swap_or_leave() {
+    local rc=0
+    if [ -f "$COMBO" ]; then
+        timeout 15 python3 -I "$COMBO" --swap </dev/null || rc=$?
+        if [ "$rc" = 0 ]; then
+            logger -t game-mode-keep-apps -- "steamos-session-select $*: switched to GNOME, game keeps running"
+            printf '%(%H:%M:%S)T %s\n' -1 "steamos-session-select: switched to GNOME, game keeps running" >>"$RT/report.txt" 2>/dev/null
+            exit 0
+        fi
+        logger -t game-mode-keep-apps -- "steamos-session-select $*: swap failed (rc $rc)"
+    else
+        logger -t game-mode-keep-apps -- "steamos-session-select $*: no combo.py"
+    fi
+    leave "$@"
+}
+
 case "${1:-}" in
-    plasma | desktop | gnome) leave "$@" ;;
+    plasma | desktop | gnome) swap_or_leave "$@" ;;
     gamescope | persistent | oneshot) exit 0 ;;   # already in game mode / nothing to remember
     *)
         # Still exit 0 (Steam must not see a failure), but leave a trace: a new
