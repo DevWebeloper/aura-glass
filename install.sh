@@ -51,6 +51,8 @@ fi
 . "$REPO_ROOT/lib/steps-integration.sh"
 # shellcheck source=lib/steps-gdm.sh
 . "$REPO_ROOT/lib/steps-gdm.sh"
+# shellcheck source=lib/steps-gamemode.sh
+. "$REPO_ROOT/lib/steps-gamemode.sh"
 # shellcheck source=lib/steps-gui.sh
 . "$REPO_ROOT/lib/steps-gui.sh"
 # shellcheck source=lib/steps-apply-plan.sh
@@ -94,6 +96,11 @@ OSD_EXPLICIT=""
 # answer yet: the `joydesk` memo, and then leaving it as it is (joydesk_choice).
 WANT_JOYDESK=""
 JOYDESK_EXPLICIT=""
+# The game mode add-on (gamemode/) is installed only on a yes. Empty is no answer
+# yet: the `game-mode-keep-apps` memo, and then leaving the machine as it is
+# (game_mode_keep_apps_choice).
+WANT_GAME_MODE_KEEP_APPS=""
+GAME_MODE_KEEP_APPS_EXPLICIT=""
 OSD_DEVICE_NAME=""  # empty = remembered choice, then 0
 OSD_DEVICE_NAME_EXPLICIT=""
 OSD_STYLE=""        # empty = remembered choice, then capsule
@@ -455,6 +462,15 @@ ${C_BLD}aura-glass${C_OFF} — a fluid frosted-glass desktop for GNOME 48-51
     --game-mode-desktop-sound / --no-game-mode-desktop-sound
                       whether GNOME apps are heard in game mode
                       (gnome-sound-in-game, same file and same rules)
+    --game-mode-keep-apps
+                      experimental: install the game mode add-on. Off unless
+                      you choose it. GNOME stays open, with your
+                      apps paused, while the game runs in gamescope. Hold View +
+                      Menu (the - and + buttons) on a controller to switch.
+                      CachyOS only, and it asks for sudo once (it installs a few
+                      files outside your home folder). Remembered for later runs
+    --no-game-mode-keep-apps
+                      remove the add-on if it is installed (asks for sudo once)
     --no-update-check skip the daily check for a newer release. The check asks
                       the git remote for its tags and notifies once per release;
                       it never installs anything on its own
@@ -677,6 +693,8 @@ parse_flags() {
         --no-game-mode-game-sound)    GAME_MODE_GAME_SOUND=off; EXPLICIT_FLAGS=1; shift ;;
         --game-mode-desktop-sound)    GAME_MODE_DESKTOP_SOUND=on; EXPLICIT_FLAGS=1; shift ;;
         --no-game-mode-desktop-sound) GAME_MODE_DESKTOP_SOUND=off; EXPLICIT_FLAGS=1; shift ;;
+        --game-mode-keep-apps)    WANT_GAME_MODE_KEEP_APPS=1; GAME_MODE_KEEP_APPS_EXPLICIT=1; EXPLICIT_FLAGS=1; shift ;;
+        --no-game-mode-keep-apps) WANT_GAME_MODE_KEEP_APPS=0; GAME_MODE_KEEP_APPS_EXPLICIT=1; EXPLICIT_FLAGS=1; shift ;;
         --update-check)  WANT_UPDATE_CHECK=1; UPDATE_CHECK_EXPLICIT=1; EXPLICIT_FLAGS=1; shift ;;
         --no-update-check) WANT_UPDATE_CHECK=0; UPDATE_CHECK_EXPLICIT=1; EXPLICIT_FLAGS=1; shift ;;
         --update-channel)
@@ -2044,6 +2062,9 @@ if [ "$SETTINGS_ONLY" = 1 ]; then
     # existing install does not wait for its next full run to lose the flash.
     run_update_part retired
     run_update_part adaptive
+    # Only when asked for on this run: the add-on wants root, which a retune
+    # otherwise never does (see apply_game_mode_keep_apps for how it gets it).
+    if [ -n "$GAME_MODE_KEEP_APPS_EXPLICIT" ]; then run_update_part gamemode; fi
     sync_gdm_look_if_installed
     update_stamp other-local other
     step "Done"
@@ -2110,6 +2131,7 @@ run_update_part wallpapers
 run_update_part flatpak
 run_update_part retired
 run_update_part adaptive
+run_update_part gamemode
 progress_start enable
 run_update_part enable
 if [ "$WANT_GDM_MONITORS" = 1 ] || [ "$WANT_GDM" = 1 ]; then

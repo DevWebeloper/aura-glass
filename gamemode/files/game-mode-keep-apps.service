@@ -1,0 +1,54 @@
+# Installed to /etc/systemd/system/game-mode-keep-apps.service by
+# gamemode/install.sh, which fills in @USER@, @UID@ and @HOME@ (the desktop user).
+#
+# Game mode that keeps the GNOME session: a second login session of @USER@
+# on tty3 runs gamescope + Steam; GNOME (tty2) stays logged in, its apps frozen.
+# Started by ~/.local/bin/switch-to-gamescope (polkit rule 50-game-mode-keep-apps
+# lets @USER@ start/stop only this unit). Stops when gamescope exits.
+# Emergency from any text console:  sudo systemctl stop game-mode-keep-apps
+[Unit]
+Description=Game mode that keeps your GNOME apps (gamescope + Steam on tty3)
+Documentation=file://@HOME@/.local/share/game-mode-keep-apps/README.md
+# tty3 must be ours, not a login prompt. A bare getty on tty3 has no logind
+# session (so the switch script's tty3 check can't see it); Conflicts= stops it
+# when this unit starts, and After= makes that stop finish before we take the
+# VT. While we hold tty3, logind does not spawn autovt@tty3 there (VT busy).
+# A login typed at that getty IS a logind session: then this unit refuses.
+Conflicts=getty@tty3.service autovt@tty3.service
+# After=user@@UID@.service also means: on reboot/poweroff this unit stops (and
+# thaws the apps) BEFORE @USER@'s user manager stops.
+After=getty@tty3.service autovt@tty3.service systemd-user-sessions.service systemd-logind.service user@@UID@.service
+
+[Service]
+Type=simple
+User=@USER@
+# A real logind session (Class=user, seat0, VT 3) via pam_systemd; gamescope
+# needs it to take the display through libseat. Its processes end up in that
+# session's scope, not in user@@UID@.service.
+PAMName=login
+TTYPath=/dev/tty3
+StandardInput=tty-force
+StandardOutput=journal
+StandardError=journal
+TTYReset=yes
+TTYVHangup=yes
+TTYVTDisallocate=yes
+UtmpIdentifier=tty3
+WorkingDirectory=-~
+# The steamos-session-select wrapper must win over /usr/bin.
+Environment=PATH=/usr/local/lib/game-mode-keep-apps/bin:/usr/local/sbin:/usr/local/bin:/usr/bin
+LimitNOFILE=524288
+ExecStartPre=+/usr/local/lib/game-mode-keep-apps/root-hook start
+ExecStart=/usr/local/lib/game-mode-keep-apps/launcher
+# Always runs, also after a crash or a failed start: thaw, GNOME back, end the
+# game session, desktop power profile, then disk swap off in the background
+# (game-mode-keep-apps-swapoff, a transient unit). On reboot/poweroff it skips
+# the waits and the swapoff; what is left are two thaws of at most 20 s each.
+ExecStopPost=+/usr/local/lib/game-mode-keep-apps/root-hook stop
+TimeoutStartSec=60
+# Ceiling for the launcher's cleanup and for root-hook stop (thaw 60 s, Steam
+# exit 10 s, second thaw 60 s, power profile 20 s). Not for swapoff: that runs
+# in its own background unit, so a reboot never waits 45 minutes on it.
+TimeoutStopSec=3min
+Restart=no
+SendSIGHUP=yes

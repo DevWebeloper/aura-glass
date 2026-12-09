@@ -16,6 +16,9 @@
 - [docs/GUI.md](docs/GUI.md): setup wizard and settings app contracts, Apply, live preview, D-Bus bridge
 - [docs/CONSISTENCY.md](docs/CONSISTENCY.md): the contract that keeps all front ends in agreement; register of duplicated facts; current drift
 
+## Game mode add-on
+- [gamemode/README.md](gamemode/README.md): keep apps open while gaming (experimental, CachyOS only), opt-in with `./install.sh --game-mode-keep-apps`, hold −/+ (View + Menu) to switch
+
 ## Working on it
 - [docs/KNOWN-ISSUES.md](docs/KNOWN-ISSUES.md): diagnosed bugs with reproductions and fix directions
 - [docs/DEVELOPING.md](docs/DEVELOPING.md): loop, bug-fixing protocol, change recipes

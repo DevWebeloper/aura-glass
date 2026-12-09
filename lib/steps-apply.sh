@@ -59,6 +59,7 @@ run_incremental_apply() {
             top-bar-icon) apply_top_bar_icon ;;
             game-mode-button) apply_game_mode_button ;;
             game-mode-sound) apply_game_mode_sound ;;
+            game-mode-keep-apps) run_update_part gamemode ;;
             glass-style) apply_glass_style ;;
             adaptive-blur)
                 apply_adaptive_blur "$ADAPTIVE_BLUR"

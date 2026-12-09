@@ -90,6 +90,7 @@ def state(**kw):
     s.window_menu = kw.get("window_menu", True)
     s.top_bar_icon = kw.get("top_bar_icon", True)
     s.game_mode_button = kw.get("game_mode_button", False)
+    s.game_mode_keep_apps = kw.get("game_mode_keep_apps", False)
     s.game_sound_on_gnome = kw.get("game_sound_on_gnome", False)
     s.gnome_sound_in_game = kw.get("gnome_sound_in_game", False)
     s.maximized_panel_brightness = kw.get("maximized_panel_brightness", 40)
@@ -531,6 +532,12 @@ CASES = [
 
     ("the game mode button turns off again", state(game_mode_button=True),
      FROSTED, ["--no-game-mode-button"]),
+
+    ("keeping apps open in game mode turns on", FROSTED,
+     state(game_mode_keep_apps=True), ["--game-mode-keep-apps"]),
+
+    ("keeping apps open in game mode turns off again",
+     state(game_mode_keep_apps=True), FROSTED, ["--no-game-mode-keep-apps"]),
 
     ("the game sound on GNOME turns on", FROSTED,
      state(game_sound_on_gnome=True), ["--game-mode-game-sound"]),
@@ -980,6 +987,31 @@ with tempfile.TemporaryDirectory() as conf:
                 failures.append("game mode button memo %r on a %s machine: "
                                 "read %r, want %r" % (text, machine, got, want))
 gui.game_mode_state = saved_state
+gui.CONF_DIR = saved_conf
+
+# Keep apps open: a memo of 1 or 0 is the choice; without one the add-on's
+# installed launcher is, as the root step leaves it.
+saved_launcher = gui.GAME_MODE_ADDON_LAUNCHER
+with tempfile.TemporaryDirectory() as conf:
+    gui.CONF_DIR = conf
+    launcher = os.path.join(conf, "launcher")
+    for text in (None, "", "1", "0"):
+        if text is not None:
+            with open(os.path.join(conf, "game-mode-keep-apps"), "w",
+                      encoding="utf-8") as fh:
+                fh.write(text + "\n")
+        for installed in (True, False):
+            gui.GAME_MODE_ADDON_LAUNCHER = (
+                launcher if installed else launcher + ".missing")
+            if installed:
+                open(launcher, "w", encoding="utf-8").close()
+            want = text == "1" or (not text and installed)
+            got = gui.Settings().game_mode_keep_apps
+            if got != want:
+                failures.append("keep apps memo %r with the add-on %s: read "
+                                "%r, want %r" % (text, "installed" if installed
+                                                 else "missing", got, want))
+gui.GAME_MODE_ADDON_LAUNCHER = saved_launcher
 gui.CONF_DIR = saved_conf
 
 # The add-on's sound file is the stored choice (no memo): a missing file or line

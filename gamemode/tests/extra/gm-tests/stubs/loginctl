@@ -1,0 +1,21 @@
+#!/bin/bash
+S="${GM_ST:?}"; n="$(basename "$0")"
+log(){ printf "%s %s %s\n" "$(cat "$S/phase" 2>/dev/null)" "$n" "$*" >>"$GM_LOG"; }
+q(){ printf "%s %s %s\n" "$(cat "$S/phase" 2>/dev/null)" "$n" "$*" >>"$GM_LOG.q"; }
+unknown(){ log "UNKNOWN-VERB $*"; echo "stub $n: unknown $*" >&2; exit 99; }
+SL=/usr/bin/sleep
+case "$1" in
+ show-user) q "$*"; cat "$S/display" 2>/dev/null;;
+ show-session) q "$*"; id=$2; shift 2; props=(); val=0
+   while [ $# -gt 0 ]; do case $1 in -p) props+=("$2"); shift 2;; --value) val=1; shift;; *) shift;; esac; done
+   [ -d "$S/sess/$id" ] || exit 1
+   # --value prints bare values; without it, key=value lines (logind does not promise an order:
+   # $S/shuffle prints them reversed, to catch a caller that relies on one)
+   out=""; for p in "${props[@]}"; do v="$(cat "$S/sess/$id/$p" 2>/dev/null)"; if [ $val = 1 ]; then out+="$v"$'\n'; else out+="$p=$v"$'\n'; fi; done
+   if [ -e "$S/shuffle" ]; then printf '%s' "$out" | /usr/bin/tac; else printf '%s' "$out"; fi;;
+ show-seat) q "$*"; cat "$S/active_session" 2>/dev/null;;
+ list-sessions) q "$*"; cat "$S/sessions" 2>/dev/null;;
+ activate) log "$*"; [ -e "$S/activate_fail" ] && exit 1
+   echo "$2" >"$S/active_session"; for d in "$S"/sess/*; do echo no >"$d/Active"; done; echo yes >"$S/sess/$2/Active";;
+ terminate-session) log "$*"; grep -v "^$2 " "$S/sessions" >"$S/sessions.n"; mv "$S/sessions.n" "$S/sessions";;
+ *) unknown "$@";; esac

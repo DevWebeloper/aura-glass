@@ -1,0 +1,7 @@
+#!/bin/bash
+S="${GM_ST:?}"; n="$(basename "$0")"
+log(){ printf "%s %s %s\n" "$(cat "$S/phase" 2>/dev/null)" "$n" "$*" >>"$GM_LOG"; }
+q(){ printf "%s %s %s\n" "$(cat "$S/phase" 2>/dev/null)" "$n" "$*" >>"$GM_LOG.q"; }
+unknown(){ log "UNKNOWN-VERB $*"; echo "stub $n: unknown $*" >&2; exit 99; }
+SL=/usr/bin/sleep
+if [ "$1 $2 $3 $4" = "-f -c %T /" ]; then echo btrfs; elif [ "$1 $2" = "-c %i" ] && [[ "$3" == */swap ]]; then echo 256; else exec /usr/bin/stat "$@"; fi

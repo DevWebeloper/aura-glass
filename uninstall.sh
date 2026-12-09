@@ -26,6 +26,8 @@ fi
 . "$REPO_ROOT/lib/common.sh"
 # shellcheck source=lib/steps-gdm.sh
 . "$REPO_ROOT/lib/steps-gdm.sh"
+# shellcheck source=lib/steps-gamemode.sh
+. "$REPO_ROOT/lib/steps-gamemode.sh"
 
 CONF_DIR="$HOME/.config/aura-glass"
 [ -d "$CONF_DIR" ] || [ ! -d "$HOME/.config/tahoe-glass" ] || CONF_DIR="$HOME/.config/tahoe-glass"
@@ -257,6 +259,46 @@ run dconf reset -f /org/gnome/shell/extensions/status-tray/
 run dconf reset -f /org/gnome/shell/extensions/joydesk/
 ok "all extension configs reset to their defaults"
 
+# ---------------------------------------------------------- game mode add-on --
+
+# Aura Glass installs the add-on from its gamemode/ folder (lib/steps-gamemode.sh),
+# and takes out only what it installed: the choice was remembered as 1, or the
+# stamp of a root install is there. A copy put in place by hand is left completely
+# alone, root files, controller unit and user copy, and the line says how to
+# remove it. Its root files come out through the add-on's own undo.sh, which
+# lives in the user copy, so the copy's files go only after the undo succeeded.
+# Declined or failed, nothing is half removed: the root files, the controller
+# unit (skipped in the units step below) and the user copy all stay, and undo.sh
+# can be run again. With the root files already gone there is nothing to undo.
+GAME_MODE_KEPT=1
+if [ "$(cat "$CONF_DIR/game-mode-keep-apps" 2>/dev/null || true)" = 1 ] \
+   || [ -e "$CONF_DIR/game-mode-keep-apps-ref" ]; then
+    if [ ! -e "$GAME_MODE_ADDON_LAUNCHER" ]; then
+        GAME_MODE_KEPT=0
+        if [ -d "$GAME_MODE_USER_DIR" ]; then
+            step "Removing the game mode add-on's files"
+            remove_game_mode_user_copy
+            ok "removed what Aura Glass put in $GAME_MODE_USER_DIR"
+        fi
+    else
+        step "Removing the game mode add-on"
+        if confirm "Remove the game mode add-on (requires sudo)?" 1; then
+            if game_mode_run_root "$(game_mode_undo_script)"; then
+                GAME_MODE_KEPT=0
+                remove_game_mode_user_copy
+                ok "removed the game mode add-on"
+            else
+                warn "could not remove the game mode add-on — to retry: sudo bash $(game_mode_undo_script)"
+            fi
+        else
+            skip "game mode add-on kept"
+        fi
+    fi
+elif [ -e "$GAME_MODE_ADDON_LAUNCHER" ]; then
+    step "Game mode add-on"
+    skip "installed by hand, not by Aura Glass, so it is left alone — to remove it: sudo bash ~/.local/share/game-mode-keep-apps/undo.sh"
+fi
+
 # ------------------------------------------------------------------- units --
 
 step "Removing systemd units"
@@ -265,8 +307,14 @@ for u in aura-glass-panel-blur.service tahoe-glass-panel-blur.service bms-panel-
          aura-glass-icon-sync.service tahoe-glass-icon-sync.service \
          aura-glass-gdm-sync.service tahoe-glass-gdm-sync.service \
          aura-glass-update-check.timer aura-glass-update-check.service \
-         aura-glass-adaptive.service; do
+         aura-glass-adaptive.service game-mode-combo.service; do
     [ -f "$HOME/.config/systemd/user/$u" ] || continue
+    # Kept with the add-on it belongs to when its removal was declined or failed,
+    # and left alone when Aura Glass did not install the add-on.
+    if [ "$u" = game-mode-combo.service ] && [ "$GAME_MODE_KEPT" = 1 ]; then
+        skip "$u left with the game mode add-on"
+        continue
+    fi
     found=1
     run systemctl --user disable --now "$u" >/dev/null 2>&1 || true
     run rm -f "$HOME/.config/systemd/user/$u"
@@ -509,6 +557,7 @@ run rm -f "$CONF_DIR/bms-ref" "$CONF_DIR/bms-source" \
           "$CONF_DIR/osd-opacity" "$CONF_DIR/osd-tint" \
           "$CONF_DIR/window-menu" "$CONF_DIR/top-bar-icon" \
           "$CONF_DIR/game-mode-button" \
+          "$CONF_DIR/game-mode-keep-apps" "$CONF_DIR/game-mode-keep-apps-ref" \
           "$CONF_DIR/app-transparency" \
           "$CONF_DIR/app-opacity" \
           "$CONF_DIR/app-tint-color" \

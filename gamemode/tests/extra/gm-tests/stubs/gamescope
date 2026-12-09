@@ -1,0 +1,12 @@
+#!/bin/bash
+S="${GM_ST:?}"; n="$(basename "$0")"
+log(){ printf "%s %s %s\n" "$(cat "$S/phase" 2>/dev/null)" "$n" "$*" >>"$GM_LOG"; }
+q(){ printf "%s %s %s\n" "$(cat "$S/phase" 2>/dev/null)" "$n" "$*" >>"$GM_LOG.q"; }
+unknown(){ log "UNKNOWN-VERB $*"; echo "stub $n: unknown $*" >&2; exit 99; }
+SL=/usr/bin/sleep
+log "$*"; mode="$(cat "$S/gs_mode" 2>/dev/null || echo ok)"
+fifo=""; a=("$@"); for ((i=0;i<${#a[@]};i++)); do [ "${a[i]}" = -R ] && fifo="${a[i+1]}"; done
+touch "$S/proc/gamescope"; trap "rm -f $S/proc/gamescope; log gamescope-term; exit 0" TERM
+[ "$mode" = crash ] && { rm -f "$S/proc/gamescope"; log gamescope-crash; exit 1; }
+[ -n "$fifo" ] && { echo ":0 gamescope-0" >"$fifo" & }
+while [ ! -e "$S/steam_quit" ]; do $SL 0.05; done; rm -f "$S/proc/gamescope"; log gamescope-exit-after-steam-quit; exit 0

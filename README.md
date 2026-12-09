@@ -119,6 +119,10 @@ For a couch or living-room PC, Aura Glass ties GNOME to your game controller:
   and its session are installed. The settings app's **Game mode** page checks
   for gamescope, a Steam game session and a way back to GNOME, and has a
   **Switch now** button.
+- **Keep apps open while you game** (experimental, off unless you turn it on, CachyOS only): your open apps are paused
+  and come back where you left them. It asks for your password once. Turn it on
+  with `./install.sh --game-mode-keep-apps` or in the **Game mode** page. Hold
+  − and + on a controller (View + Menu) to switch.
 - **[Joydesk](https://github.com/DevWebeloper/joydesk)**, a recommended GNOME
   Shell extension: a game controller moves the pointer, clicks, scrolls and
   types with GNOME's on-screen keyboard, on the desktop and the lock screen.

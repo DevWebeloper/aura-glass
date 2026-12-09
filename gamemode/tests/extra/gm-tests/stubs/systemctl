@@ -1,0 +1,44 @@
+#!/bin/bash
+S="${GM_ST:?}"; n="$(basename "$0")"
+log(){ printf "%s %s %s\n" "$(cat "$S/phase" 2>/dev/null)" "$n" "$*" >>"$GM_LOG"; }
+q(){ printf "%s %s %s\n" "$(cat "$S/phase" 2>/dev/null)" "$n" "$*" >>"$GM_LOG.q"; }
+unknown(){ log "UNKNOWN-VERB $*"; echo "stub $n: unknown $*" >&2; exit 99; }
+SL=/usr/bin/sleep
+user=0; [ "${1:-}" = --user ] && { user=1; shift; }
+verb="${1:-}"; shift
+RT="$GM_FR/run/user/$GM_TUID/game-mode-keep-apps"
+case "$verb" in
+ list-units) q "u=$user $*"; if [[ " $* " == *" --all "* ]] && [ -e "$S/units_all.txt" ]; then cat "$S/units_all.txt"; else cat "$S/units.txt" 2>/dev/null; fi;;
+ show) prop=""; props=(); unit=""; val=0; while [ $# -gt 0 ]; do case $1 in -p) prop=$2; props+=("$2"); shift 2;; --value) val=1; shift;; --) shift;; *) unit=$1; shift;; esac; done
+   q "show u=$user ${props[*]} $unit"
+   if [ $user = 1 ] && [ "$unit" = gnome-session-restart-dbus.service ]; then
+     # The D-Bus keeper end-gnome.sh checks (several -p, key=value lines, any order):
+     # loaded with the keep-for-game-mode.conf drop-in unless a case removes it.
+     for pr in "${props[@]}"; do case $pr in
+       LoadState) if [ -e "$S/keeper_missing" ]; then echo "LoadState=not-found"; else echo "LoadState=loaded"; fi;;
+       DropInPaths) if [ -e "$S/keeper_missing" ] || [ -e "$S/keeper_nodropin" ]; then echo "DropInPaths="; else echo "DropInPaths=/etc/systemd/user/gnome-session-restart-dbus.service.d/keep-for-game-mode.conf"; fi;;
+       *) echo "$pr=";; esac; done
+   elif [ $user = 1 ]; then case $prop in
+     MemoryCurrent) cat "$S/mem/$unit" 2>/dev/null || echo 104857600;;
+     FreezerState) cat "$S/fz/$unit" 2>/dev/null || echo running;;
+     ControlGroup) mkdir -p "$GM_FR/sys/fs/cgroup/user.slice/$unit"; echo "/user.slice/$unit";;
+     *) echo;; esac
+   else case $prop in LoadState) echo loaded;; TasksCurrent) cat "$S/tasks" 2>/dev/null || echo 0;; *) echo;; esac; fi;;
+ is-active) q "u=$user $*"; if [ $user = 1 ]; then u="${@: -1}"; [ -e "$S/inactive/$u" ] && exit 3; exit 0
+   elif [[ "$*" == *swapoff* ]]; then [ -e "$S/swapoff_active" ] || exit 3
+   else st="$(cat "$S/unit_state" 2>/dev/null || echo inactive)"; echo "$st"; [ "$st" = active ] || exit 3; fi;;
+ cat) q "$*"; [ -e "$S/unit_missing" ] && exit 1; echo "# unit"; exit 0;;
+ freeze) log "u=$user freeze $*"; [ -e "$S/freeze_delay" ] && $SL "$(cat "$S/freeze_delay")"; u="${@: -1}"; [ -e "$S/freeze_fail/$u" ] && exit 1; echo frozen >"$S/fz/$u";;
+ thaw) log "u=$user thaw $*"; u="${@: -1}"; echo running >"$S/fz/$u";;
+ daemon-reload|reset-failed) log "$verb $*";;
+ start) log "start $*"; mode="$(cat "$S/start_mode" 2>/dev/null || echo ok)"
+   cur="$(cat "$S/unit_state" 2>/dev/null || echo inactive)"
+   [ "$mode" != fail ] && { [ "$cur" = active ] || [ "$cur" = activating ]; } && { log "start-noop(already $cur)"; exit 0; }
+   case "$mode" in fail) exit 1;;
+    ok) echo active >"$S/unit_state"; ( $SL 0.3; mkdir -p "$RT"; echo running >"$RT/state" ) >/dev/null 2>&1 & ;;
+    unitfails) echo activating >"$S/unit_state"; ( $SL 0.3; echo failed >"$S/unit_state" ) >/dev/null 2>&1 & ;;
+    nomarker) echo active >"$S/unit_state";; esac;;
+ is-system-running) log "is-system-running"; cat "$S/sysstate" 2>/dev/null || echo running;;
+ list-jobs) log "list-jobs $*"; cat "$S/jobs" 2>/dev/null; true;;
+ stop) log "stop $*"; case "$*" in *swapoff*) exit 0;; esac; [ -e "$S/stop_stuck" ] || echo inactive >"$S/unit_state";;
+ *) unknown "$verb $*";; esac

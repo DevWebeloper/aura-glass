@@ -1,0 +1,16 @@
+#!/bin/bash
+S="${GM_ST:?}"; n="$(basename "$0")"
+log(){ printf "%s %s %s\n" "$(cat "$S/phase" 2>/dev/null)" "$n" "$*" >>"$GM_LOG"; }
+q(){ printf "%s %s %s\n" "$(cat "$S/phase" 2>/dev/null)" "$n" "$*" >>"$GM_LOG.q"; }
+unknown(){ log "UNKNOWN-VERB $*"; echo "stub $n: unknown $*" >&2; exit 99; }
+SL=/usr/bin/sleep
+# GM_UID is who is running: 0 = root (the install), the user's uid when it runs as the user.
+# The fake machine has two accounts: root, and the test user GM_USER with uid GM_TUID.
+case "$*" in
+ "-u") echo "${GM_UID:-0}";;
+ "-un") if [ "${GM_UID:-0}" = 0 ]; then echo root; else echo "$GM_USER"; fi;;
+ "-u $GM_USER") echo "$GM_TUID";;
+ "-u root") echo 0;;
+ "-nu $GM_TUID") echo "$GM_USER";;
+ "-nu 0") echo root;;
+ *) echo "id stub: $*" >&2; exit 99;; esac

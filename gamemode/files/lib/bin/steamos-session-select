@@ -1,0 +1,41 @@
+#!/bin/bash
+# Replacement for /usr/bin/steamos-session-select inside game-mode-keep-apps only.
+# Installed to /usr/local/lib/game-mode-keep-apps/bin/, which is first in PATH for
+# the game session (nowhere else).
+#
+# Steam's "Switch to Desktop" runs "steamos-session-select plasma". The stock
+# script runs pkexec (no agent on tty3: it fails, set -e stops the script before
+# Steam is told to quit, and Steam waits forever) and stops
+# gamescope-session.target. Here: no pkexec, no targets. Tell Steam to quit;
+# Steam exiting ends gamescope, the launcher and the unit, which brings GNOME back.
+# If Steam has not quit after 40 s, end gamescope ourselves.
+set -u
+RT="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/game-mode-keep-apps"
+
+leave() {
+    logger -t game-mode-keep-apps -- "steamos-session-select $*: leaving game mode"
+    touch "$RT/leave-requested" 2>/dev/null
+    local pid
+    pid="$(cat "$RT/gamescope.pid" 2>/dev/null)"
+    if [ -n "$pid" ]; then
+        setsid -f bash -c '
+            for _ in $(seq 1 80); do kill -0 "$1" 2>/dev/null || exit 0; sleep 0.5; done
+            logger -t game-mode-keep-apps "Steam did not quit in 40 s; ending gamescope"
+            kill "$1"; sleep 5; kill -9 "$1" 2>/dev/null' _ "$pid" </dev/null >/dev/null 2>&1
+    fi
+    timeout 20 steam -shutdown </dev/null >/dev/null 2>&1 &
+    exit 0
+}
+
+case "${1:-}" in
+    plasma | desktop | gnome) leave "$@" ;;
+    gamescope | persistent | oneshot) exit 0 ;;   # already in game mode / nothing to remember
+    *)
+        # Still exit 0 (Steam must not see a failure), but leave a trace: a new
+        # Steam version that asks for something else would otherwise do nothing,
+        # silently.
+        msg="steamos-session-select: unknown argument '$*' ignored"
+        printf '%(%H:%M:%S)T %s\n' -1 "$msg" >>"$RT/report.txt" 2>/dev/null
+        logger -t game-mode-keep-apps -- "$msg" 2>/dev/null
+        exit 0 ;;
+esac
