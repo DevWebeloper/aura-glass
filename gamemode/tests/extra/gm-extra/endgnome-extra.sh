@@ -204,6 +204,23 @@ check "game put back" report_has "GNOME ended; back to the game"
 check "not reported as stuck" bash -c "! grep -q 'did not end' '$REPORT'"
 end
 
+start "j4b login-requested older than the pull-back loop is ignored"
+setup j4b; echo 0 >"$STATE/zenity_rc"; touch -d '-1 hour' "$RT/login-requested"
+run_it
+check "rc 0" [ "$RC" -eq 0 ]
+check "game put back" report_has "GNOME ended; back to the game"
+check "loop file cleaned up" absent "$RT/.pullback-start"
+end
+
+start "j4c login-requested newer than the loop start stops the pull-back"
+setup j4c; echo 0 >"$STATE/zenity_rc"; echo 99 >"$STATE/active"; touch -d '+1 hour' "$RT/login-requested"
+run_it
+check "rc 0" [ "$RC" -eq 0 ]
+check "logged, game not put back" report_has "the login screen was asked for, not putting the game back (activated 0x)"
+check "game never activated" bash -c "! grep -q '^$GAME\$' '$STATE/activate.log'"
+check "loop file cleaned up" absent "$RT/.pullback-start"
+end
+
 start "j5 game session id vanished while waiting (activate fails)"
 setup j5; echo 0 >"$STATE/zenity_rc"; touch "$STATE/game_vanishes"
 run_it

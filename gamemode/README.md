@@ -167,7 +167,10 @@ puts the old logout switch back exactly as it was.
   mode starts. If it won't close in 20 seconds, game mode doesn't start.
 
 ## Controller combo
-While game mode runs, hold View + Menu on the Xbox pad for 1 to 5 seconds and let go: the screen switches between GNOME and the game. Holding 5 s or more asks to end GNOME (next section). It decides on release. Service: `game-mode-combo.service` (user), code: `combo.py` (+ `end-gnome.sh`), tests: `python3 -m unittest discover -s tests`. It only reads the physical pad (never grabs it). A press that did nothing says why, and every switch is logged: `journalctl --user -u game-mode-combo -n 30`.
+While game mode runs, hold View + Menu on the Xbox pad for 1 to 5 seconds and let go: the screen switches between GNOME and the game. Holding 5 s or more asks to end GNOME (next section). It decides on release. Service: `game-mode-combo.service` (user), code: `combo.py` (+ `end-gnome.sh`), tests: `python3 -m unittest discover -s tests`. It only reads the physical pad (never grabs it). A press that changed nothing says why in the journal, and every switch is logged: `journalctl --user -u game-mode-combo -n 30`.
+
+- **No GNOME session (after End GNOME).** The 1 to 5 s hold on the game shows GDM's login screen, like "Switch User", so you can log in to a new GNOME while the game keeps running. If GDM refuses, the combo switches to an existing login screen session. The result is a line in `report.txt` (`combo: no GNOME session; ...`). With the login screen on screen, the same hold goes back to the game. When game mode ends, it returns to the GNOME you logged in to (the user's current session, not the one from the start).
+- **Old-style Game Mode.** Game mode (keep apps) is not running, the CachyOS Steam session (gamescope) is on screen, and you do the 1 to 5 s hold: it does what Steam's "Switch to Desktop" does, for GNOME. It saves GNOME as your session, closes Steam and stops the Steam session, then the login manager starts GNOME. If GNOME is not installed as a session, or saving it fails, nothing is stopped. The 5 s hold does nothing there.
 
 ## Keep or close GNOME
 Starting game mode asks "Keep GNOME open?": Keep (default) pauses your apps, Close GNOME logs out the old way, Esc does nothing.
@@ -175,6 +178,6 @@ Starting game mode asks "Keep GNOME open?": Keep (default) pauses your apps, Clo
 ## End GNOME (long hold)
 While game mode runs, hold View + Menu for 5 seconds or more and let go. GNOME comes on screen and asks "End GNOME?". The default is **Keep GNOME open** (also on Esc or after 30 s): you stay on GNOME and nothing closes.
 
-Choose **End GNOME** and GNOME logs out. Its apps close (an app that wants to save can stop the logout; then you stay on GNOME) and GNOME's memory is freed for the game. The game keeps running and the screen goes back to it. When you leave game mode you see the login screen: log in with your face or password.
+Choose **End GNOME** and GNOME logs out. Its apps close (an app that wants to save can stop the logout; then you stay on GNOME) and GNOME's memory is freed for the game. The game keeps running and the screen goes back to it. When you leave game mode you see the login screen: log in with your face or password. For about 15 seconds after End GNOME the script keeps the game on screen, A View + Menu hold that opens the login screen in that time stops it putting the game back.
 
 Code: `end-gnome.sh`, started by `combo.py` as the user unit `game-mode-end-gnome`. Progress and the VRAM before/after are in `$XDG_RUNTIME_DIR/game-mode-keep-apps/report.txt` (lines start with `end-gnome:`).
