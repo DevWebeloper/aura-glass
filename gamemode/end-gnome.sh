@@ -205,6 +205,11 @@ touch "$FLAG"   # first, see the header
 vram_before="$(vram_total_mb)"
 shell_before="$(gnome_shell_vram_mb)"
 log "ending GNOME session $GNOME; VRAM before: ${vram_before} MB used, gnome-shell ${shell_before} MB"
+# The login-requested comparison in step 5 starts here, not at the pull-back loop:
+# a swap pressed while the logout is still running (the session is "closing", so
+# the combo shows the login screen) touches login-requested during the wait below.
+end_start="$RT/.endgnome-start"
+touch "$end_start"
 gnome-session-quit --logout --no-prompt
 qrc=$?
 [ "$qrc" -eq 0 ] || log "gnome-session-quit returned $qrc"
@@ -216,6 +221,7 @@ for ((i = 0; i < WAIT_S * 2; i++)); do
     sleep 0.5
 done
 if [ "$gone" -ne 1 ]; then
+    rm -f "$end_start"
     log "GNOME did not end in ${WAIT_S} s (an app may be asking to save); staying on GNOME"
     exit 0   # the flag stays on purpose
 fi
@@ -224,15 +230,14 @@ fi
 # GDM's greeter can take the screen once GNOME is gone, and it may do so a moment
 # later: keep putting the game back for 15 s. Except when the user asked for the
 # login screen themselves (the controller combo's swap hold touches login-requested
-# before asking GDM): that file newer than the start of this loop ends the pull-back,
-# or the game would be put straight back over the login screen they just opened.
+# before asking GDM): that file newer than the start of End GNOME (not of this
+# loop: the press may come during the logout wait above) ends the pull-back, or
+# the game would be put straight back over the login screen they just opened.
 login_mark="$RT/login-requested"
-loop_start="$RT/.pullback-start"
-touch "$loop_start"
 activations=0
 asked=0
 for ((i = 0; i < 30; i++)); do
-    if [ "$login_mark" -nt "$loop_start" ]; then
+    if [ "$login_mark" -nt "$end_start" ]; then
         asked=1
         break
     fi
@@ -242,7 +247,7 @@ for ((i = 0; i < 30; i++)); do
     fi
     sleep 0.5
 done
-rm -f "$loop_start"
+rm -f "$end_start"
 if [ "$asked" -eq 1 ]; then
     log "GNOME ended; the login screen was asked for, not putting the game back (activated ${activations}x)"
 elif [ "$(active_session)" = "$GAME" ]; then

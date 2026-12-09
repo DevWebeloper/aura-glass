@@ -11,8 +11,8 @@
 # screen and Steam and the game keep running (combo.py --swap). Why: the user
 # expects the menu entry to match the pad; ending game mode is the game mode
 # button in GNOME's Quick Settings.
-# Fallback when combo.py is missing, game mode is not running or the swap fails:
-# tell Steam to quit; Steam exiting ends gamescope, the launcher and the unit,
+# Fallback when combo.py is missing, game mode is not running or the swap fails
+# (exit 1 or 3; not when it timed out, see swap_or_leave): tell Steam to quit; Steam exiting ends gamescope, the launcher and the unit,
 # which brings GNOME back. If Steam has not quit after 40 s, end gamescope ourselves.
 set -u
 RT="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/game-mode-keep-apps"
@@ -38,10 +38,19 @@ leave() {
 swap_or_leave() {
     local rc=0
     if [ -f "$COMBO" ]; then
-        timeout 15 python3 -I "$COMBO" --swap </dev/null || rc=$?
+        # 30 s: with GNOME ended the swap can take CreateTransientDisplay (10 s) +
+        # the 3 s wait for the screen + the greeter fallback (10 s), plus loginctl calls.
+        timeout 30 python3 -I "$COMBO" --swap </dev/null || rc=$?
         if [ "$rc" = 0 ]; then
             logger -t game-mode-keep-apps -- "steamos-session-select $*: switched to GNOME, game keeps running"
             printf '%(%H:%M:%S)T %s\n' -1 "steamos-session-select: switched to GNOME, game keeps running" >>"$RT/report.txt" 2>/dev/null
+            exit 0
+        fi
+        if [ "$rc" = 124 ]; then
+            # Timed out, so the swap may still have worked or the login screen may be
+            # opening: closing Steam now would end the game under it. Do nothing more.
+            logger -t game-mode-keep-apps -- "steamos-session-select $*: swap timed out after 30 s; leaving the game running"
+            printf '%(%H:%M:%S)T %s\n' -1 "steamos-session-select: swap timed out; the game keeps running" >>"$RT/report.txt" 2>/dev/null
             exit 0
         fi
         logger -t game-mode-keep-apps -- "steamos-session-select $*: swap failed (rc $rc)"

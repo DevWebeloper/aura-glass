@@ -159,5 +159,89 @@ for how in fail term; do
     done
 done
 
+# The game mode add-on's deferred code. A refusal (game mode running, root
+# declined) returns 2 and the update part is not stamped, so the next update
+# tries again; a success stamps. Turning the add-on off while game mode runs
+# refuses and never reaches undo, and a changed combo.py restarts a running
+# controller unit. Functions stand in for sudo and systemctl; nothing real runs.
+(
+    export HOME="$tmp/gm/home"; mkdir -p "$HOME"
+    CONF_DIR="$tmp/gm/conf"; REPO_ROOT="$tmp/gm/repo"; DRY_RUN=0
+    GAME_MODE_ADDON_LAUNCHER="$tmp/gm/launcher"; GAME_MODE_USER_DIR="$HOME/.local/share/game-mode-keep-apps"
+    mkdir -p "$CONF_DIR" "$REPO_ROOT/gamemode"
+    # shellcheck source=/dev/null
+    . "$repo/lib/steps-gamemode.sh"
+    # shellcheck source=/dev/null
+    . "$repo/lib/steps-apply-plan.sh"
+    calls="$tmp/gm/calls"; : > "$calls"
+    warn() { :; }; info() { :; }; ok() { :; }; skip() { :; }; step() { :; }
+    systemctl() { printf 'systemctl %s\n' "$*" >> "$calls"; if [ "${1:-}" = is-active ]; then echo "${GM_RUNNING:-inactive}"; fi; return 0; }
+    game_mode_run_root() { printf 'root %s\n' "$1" >> "$calls"; return "${ROOT_RC:-0}"; }
+    update_stamp() { printf 'stamp %s\n' "$1" >> "$calls"; }
+    game_mode_keep_apps_root_due() { return 1; }
+    game_mode_tree_hash() { echo hash; }
+    apply_game_mode_sound() { :; }
+
+    # The part is not stamped on a 2, is not a failure, and is stamped on a 0.
+    rc=0; ( apply_game_mode_keep_apps() { return 2; }; run_update_part gamemode ) || rc=$?
+    check test "$rc" = 0
+    check test "$(grep -c '^stamp' "$calls")" = 0
+    ( apply_game_mode_keep_apps() { return 0; }; run_update_part gamemode )
+    check grep -qx 'stamp gamemode' "$calls"
+
+    # Install: a machine that cannot take it defers; one that can installs the
+    # files, and a changed combo.py restarts a running controller (try-restart)
+    # while an unchanged one does not.
+    printf 'combo v1\n' > "$REPO_ROOT/gamemode/combo.py"
+    printf '[Service]\n' > "$REPO_ROOT/gamemode/game-mode-combo.service"
+    : > "$REPO_ROOT/gamemode/install.sh"
+    game_mode_check_only() { echo "game mode is running"; return 3; }
+    rc=0; install_game_mode_keep_apps || rc=$?
+    check test "$rc" = 2
+    game_mode_check_only() { echo ok; }
+    : > "$calls"; rc=0; install_game_mode_keep_apps || rc=$?
+    check test "$rc" = 0
+    check test -f "$GAME_MODE_USER_DIR/combo.py"
+    check grep -q 'try-restart game-mode-combo.service' "$calls"
+    : > "$calls"; install_game_mode_keep_apps
+    check test "$(grep -c 'try-restart' "$calls")" = 0
+    printf 'combo v2\n' > "$REPO_ROOT/gamemode/combo.py"
+    : > "$calls"; install_game_mode_keep_apps
+    check grep -q 'try-restart game-mode-combo.service' "$calls"
+    # Root declined: deferred, and no unit is started.
+    rm -rf "$GAME_MODE_USER_DIR"; game_mode_keep_apps_root_due() { return 0; }
+    : > "$calls"; ROOT_RC=1; rc=0; install_game_mode_keep_apps || rc=$?
+    check test "$rc" = 2
+    check test "$(grep -c 'enable --now' "$calls")" = 0
+    # That run already copied the new combo.py; the run that finishes still restarts.
+    : > "$calls"; ROOT_RC=0; install_game_mode_keep_apps
+    check grep -q 'try-restart game-mode-combo.service' "$calls"
+    check test ! -e "$HOME/.local/state/game-mode-keep-apps/combo-restart-owed"
+
+    # Remove while game mode runs: refused with 2, undo never reached.
+    : > "$GAME_MODE_ADDON_LAUNCHER"; mkdir -p "$HOME/.config/game-mode-keep-apps" "$HOME/.local/state/game-mode-keep-apps"
+    : > "$calls"; GM_RUNNING=active; rc=0; remove_game_mode_keep_apps || rc=$?
+    check test "$rc" = 2
+    check test "$(grep -c '^root' "$calls")" = 0
+    check test -d "$HOME/.config/game-mode-keep-apps"
+    # Undo declined: deferred. Undo done: 0, the add-on's own folders are gone.
+    GM_RUNNING=inactive; ROOT_RC=1; rc=0; remove_game_mode_keep_apps || rc=$?
+    check test "$rc" = 2
+    check test -d "$HOME/.local/state/game-mode-keep-apps"
+    check test -e "$HOME/.local/state/game-mode-keep-apps/undo-owed"
+    # Undo failed after taking the launcher out (swapfile still on): the next run
+    # still runs undo and keeps the user copy that holds it.
+    rm -f "$GAME_MODE_ADDON_LAUNCHER"; : > "$calls"; rc=0; remove_game_mode_keep_apps || rc=$?
+    check test "$rc" = 2
+    check test "$(grep -c '^root' "$calls")" = 1
+    check test -d "$GAME_MODE_USER_DIR"
+    : > "$calls"; ROOT_RC=0; rc=0; remove_game_mode_keep_apps || rc=$?
+    check test "$rc" = 0
+    check test "$(grep -c '^root' "$calls")" = 1
+    check test -d "$HOME/.config/game-mode-keep-apps"   # the sound choice stays (CONFIG-REFERENCE §5)
+    check test ! -e "$HOME/.local/state/game-mode-keep-apps"
+    exit "$fail"
+) || fail=1
+
 [ "$fail" = 0 ] && echo "installer recovery checks passed"
 exit "$fail"

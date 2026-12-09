@@ -58,7 +58,11 @@ the command is printed for the user to run. `gamemode/install.sh --check-only`
 needs no root and says first whether the machine can take it. The stamp
 `game-mode-keep-apps-ref` (a hash of `gamemode/` minus `tests/`) decides
 whether a rerun installs again. If nothing is typed at the prompt, the machine
-is left as found and no stamp or "done" memo is written.
+is left as found and no stamp or "done" memo is written. When the step could not
+do its work (game mode is running, root was declined or out of reach, a copy
+failed) it returns 2: `run_update_part` then neither stamps the `gamemode` part
+nor fails, so the next update tries again. Turning the add-on off is refused the
+same way while game mode runs, because undo stops the game.
 
 The add-on is experimental, and turning it off must leave the machine as it was
 before. `gamemode/install.sh` backs up every file it replaces and records each

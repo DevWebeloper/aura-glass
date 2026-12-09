@@ -1,7 +1,8 @@
 // Installed to /etc/polkit-1/rules.d/50-game-mode-keep-apps.rules by
 // gamemode/install.sh, which fills in @USER@ (the desktop user).
 // Lets @USER@ start and stop ONE unit, game-mode-keep-apps.service, without a
-// password (the Game Mode button and Steam's "Switch to Desktop" need that).
+// password (the Game Mode button and the one in GNOME's Quick Settings that ends
+// game mode need that; Steam's "Switch to Desktop" only swaps to GNOME).
 // Nothing else: no other unit, no other verb.
 polkit.addRule(function(action, subject) {
     if (action.id == "org.freedesktop.systemd1.manage-units" &&

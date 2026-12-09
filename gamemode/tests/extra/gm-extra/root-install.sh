@@ -44,8 +44,10 @@ chk "I2a /usr/lib/os-release fallback: install passes" '[ $rc = 0 ]' "rc=$rc $(t
 chk "I2b facts file has the package and the session hash" 'grep -q "^package=gamescope-session-cachyos " $LIB/gamescope-session.facts && grep -q "^session_sha256=$(sha256sum <$FR/usr/lib/steamos/gamescope-session | cut -d" " -f1)\$" $LIB/gamescope-session.facts' "$(cat $LIB/gamescope-session.facts 2>&1)"
 chk "I2c ... readable by the user (no sudo for check.sh)" '[ "$(stat -c %a $LIB/gamescope-session.facts)" = 644 ]'
 chk "I2d ... recorded in the manifest" 'grep -q "gamescope-session.facts" $VAR/manifest'
+chk "I2d2 polkit rule hash record: one hex line equal to the installed rule, 0644, in the manifest" '[ "$(cat $LIB/polkit-rule.sha256)" = "$(sha256sum <$FR/etc/polkit-1/rules.d/50-game-mode-keep-apps.rules | cut -d" " -f1)" ] && [ "$(stat -c %a $LIB/polkit-rule.sha256)" = 644 ] && [ "$(wc -l <$LIB/polkit-rule.sha256)" = 1 ] && grep -q "polkit-rule.sha256" $VAR/manifest'
 run_undo
 chk "I2e undo removes the facts file" '[ ! -e $LIB/gamescope-session.facts ]'
+chk "I2e2 undo removes the polkit rule hash record" '[ ! -e $LIB/polkit-rule.sha256 ]'
 
 # ---- I3 put(): marked script in place, no manifest ------------------------
 OLDTXT=$'#!/bin/bash\n# OLD logout switch (original)\ngnome-session-quit --no-prompt\n'
@@ -96,6 +98,25 @@ chk "I4b facts unchanged: PASS, no drift WARN" 'grep -q "PASS.*gamescope-session
 chk "I4c installed files equal the staged ones: no 'differs' WARN" '! grep -q "WARN.*differs from the staged" $FR/check.out' "$(grep WARN $FR/check.out)"
 tree >$FR/tree.after
 chk "I4d check.sh changed nothing under the fake root" 'cmp -s $FR/tree.before $FR/tree.after' "$(diff $FR/tree.before $FR/tree.after | head -5)"
+files_only() { (cd $FR && EXTRA_ENV="GM_UID=$GM_TUID PATH=$GM_WORK/pk:$STUBS:$ALLOW ${XENV:-}" renv bash $SRC/check.sh --files-only >$FR/filesonly.out 2>&1); echo $?; }
+rc="$(XENV= files_only)"
+chk "I4d2 --files-only: everything installed matches (sound script, its .desktop and the facts file included)" '[ "$rc" = 0 ] && grep -q "match the staged" $FR/filesonly.out' "rc=$rc $(cat $FR/filesonly.out)"
+echo "# edit" >>$FR/home/$GM_USER/.local/bin/game-mode-sound
+rc="$(XENV= files_only)"
+chk "I4d3 --files-only: an edited game-mode-sound is a difference" '[ "$rc" = 1 ] && grep -q "files differ.*game-mode-sound" $FR/filesonly.out' "rc=$rc $(cat $FR/filesonly.out)"
+cp $SRC/files/game-mode-sound $FR/home/$GM_USER/.local/bin/game-mode-sound
+rc="$(XENV="GM_PKGVER=9.9-1" files_only)"
+chk "I4d4 --files-only: facts file not what install would write now: a difference" '[ "$rc" = 1 ] && grep -q "files differ.*gamescope-session.facts" $FR/filesonly.out' "rc=$rc $(cat $FR/filesonly.out)"
+chmod 000 $FR/etc/polkit-1/rules.d/50-game-mode-keep-apps.rules
+rc="$(XENV= files_only)"
+chk "I4d5a --files-only: rule unreadable, recorded hash matches: exit 0" '[ "$rc" = 0 ] && grep -q "match the staged" $FR/filesonly.out' "rc=$rc $(cat $FR/filesonly.out)"
+cp $LIB/polkit-rule.sha256 $FR/kept-sha; echo 0000 >$LIB/polkit-rule.sha256
+rc="$(XENV= files_only)"
+chk "I4d5b --files-only: rule unreadable, recorded hash differs: exit 1, files differ" '[ "$rc" = 1 ] && grep -q "files differ.*50-game-mode-keep-apps.rules" $FR/filesonly.out' "rc=$rc $(cat $FR/filesonly.out)"
+rm -f $LIB/polkit-rule.sha256
+rc="$(XENV= files_only)"
+chk "I4d5 --files-only: a file it cannot read is not checkable: exit 1, never 'match'" '[ "$rc" = 1 ] && grep -q "not checkable.*50-game-mode-keep-apps.rules" $FR/filesonly.out && ! grep -q "match the staged" $FR/filesonly.out' "rc=$rc $(cat $FR/filesonly.out)"
+chmod 644 $FR/etc/polkit-1/rules.d/50-game-mode-keep-apps.rules; mv $FR/kept-sha $LIB/polkit-rule.sha256
 XENV="GM_PKGVER=9.9-1" run_check >/dev/null
 chk "I4e package version drift: WARN naming both versions (not a FAIL)" 'grep -q "WARN.*CachyOS changed gamescope-session.*9.9-1" $FR/check.out && ! grep -q "^FAIL.*gamescope" $FR/check.out' "$(grep -i 'WARN' $FR/check.out)"
 echo "# CachyOS moved things" >>$FR/usr/lib/steamos/gamescope-session
@@ -241,6 +262,30 @@ mv $FR/kept-manifest $FR/$VARR/manifest
 run_undo; rc=$?
 snap >$FR/snap.after
 chk "i7c: manifest back: undo exit 0, snapshot identical" '[ $rc = 0 ] && cmp -s $FR/snap.before $FR/snap.after' "rc=$rc $(diff $FR/snap.before $FR/snap.after | head -6)"
+
+# undo refuses while game mode runs: nothing is changed, nothing stopped
+setup i7d; mkold_button; run_install 1; echo active >$ST/unit_state; : >$LOG
+run_undo; rc=$?
+chk "i7d: game mode running: undo exits 1 and says to end it first" '[ $rc = 1 ] && grep -q "game mode is running; end it first" $FR/undo.out' "rc=$rc $(tail -3 $FR/undo.out)"
+chk "i7d: ...changed nothing (manifest, launcher, unit; no stop call)" '[ -f $FR/$VARR/manifest ] && [ -f $FR/$LIBR/launcher ] && [ -f $FR/etc/systemd/system/game-mode-keep-apps.service ] && ! grep -q "systemctl stop" $LOG' "$(head -5 $LOG)"
+echo inactive >$ST/unit_state
+run_undo; rc=$?
+chk "i7d: game mode ended: undo exit 0" '[ $rc = 0 ]' "$(tail -4 $FR/undo.out)"
+
+# a subvolume that cannot be deleted does not stop undo half way
+setup i7e; mkold_button; run_install 1; touch $ST/btrfs_delete_fail
+run_undo; rc=$?
+chk "i7e: btrfs delete fails: undo still exits 0, warns with the manual command" '[ $rc = 0 ] && grep -q "sudo btrfs subvolume delete" $FR/undo.out' "rc=$rc $(tail -5 $FR/undo.out)"
+chk "i7e: ...everything else was removed and the manifest renamed" '[ ! -e $FR/$LIBR/launcher ] && [ ! -e $FR/etc/systemd/system/game-mode-keep-apps.service ] && [ ! -e $FR/$VARR/manifest ] && ls $FR/$VARR/manifest.undone-* >/dev/null 2>&1'
+
+# a swapfile that cannot be turned off keeps the manifest, so a second undo can finish
+setup i7f; mkold_button; run_install 1; echo "$FR/swap/game-mode.swapfile file 1 0 200" >>$FR/proc/swaps; touch $ST/swapoff_fail
+run_undo; rc=$?
+chk "i7f: swapoff fails: exit 1, UNDO NOT COMPLETE with the manual command" '[ $rc = 1 ] && grep -q "UNDO NOT COMPLETE" $FR/undo.out && grep -q "sudo swapoff" $FR/undo.out' "rc=$rc $(tail -6 $FR/undo.out)"
+chk "i7f: manifest kept, not renamed; swapfile kept" '[ -f $FR/$VARR/manifest ] && ! ls $FR/$VARR/manifest.undone-* >/dev/null 2>&1 && [ -f $FR/swap/game-mode.swapfile ]'
+rm -f $ST/swapoff_fail
+run_undo; rc=$?
+chk "i7f: swapoff works again: second undo exit 0, manifest renamed, swapfile gone" '[ $rc = 0 ] && [ ! -e $FR/$VARR/manifest ] && [ ! -e $FR/swap/game-mode.swapfile ]' "rc=$rc $(tail -5 $FR/undo.out)"
 
 echo "root-install: $P passed, $F failed"
 [ "$F" = 0 ]

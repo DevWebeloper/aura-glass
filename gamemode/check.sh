@@ -27,28 +27,59 @@ STAGED_PAIRS=()
 for f in launcher root-hook freezer bin/steamos-session-select; do STAGED_PAIRS+=("$HERE/files/lib/$f|$LIB/$f"); done
 STAGED_PAIRS+=("$HERE/files/game-mode-keep-apps.service|/etc/systemd/system/$UNIT"
                "$HERE/files/50-game-mode-keep-apps.rules|$RULE"
-               "$HERE/files/switch-to-gamescope|$BIN/switch-to-gamescope")
+               "$HERE/files/switch-to-gamescope|$BIN/switch-to-gamescope"
+               "$HERE/files/game-mode-sound|$BIN/game-mode-sound"
+               "$HERE/files/game-mode-sound.desktop|$HOME/.local/share/applications/game-mode-sound.desktop")
+# @BIN@ is only in game-mode-sound.desktop (install.sh points it at the user's bin).
 staged_matches() { # staged installed
-    sed -e "s#@USER@#$(id -un)#g" -e "s#@UID@#$(id -u)#g" -e "s#@HOME@#$HOME#g" -- "$1" | cmp -s - "$2"
+    sed -e "s#@USER@#$(id -un)#g" -e "s#@UID@#$(id -u)#g" -e "s#@HOME@#$HOME#g" -e "s#@BIN@#$BIN#g" -- "$1" | cmp -s - "$2"
+}
+# sha256 of a staged file as install.sh would render it (the polkit rule's .sha256 record).
+staged_sha() { # staged
+    sed -e "s#@USER@#$(id -un)#g" -e "s#@UID@#$(id -u)#g" -e "s#@HOME@#$HOME#g" -e "s#@BIN@#$BIN#g" -- "$1" | sha256sum | cut -d' ' -f1
+}
+# What install.sh writes to $LIB/gamescope-session.facts. It has no staged copy
+# (it is made from the system), so --files-only compares against this.
+GS_SESSION=/usr/lib/steamos/gamescope-session
+facts_expected() {
+    local pkg sha
+    pkg="$(pacman -Q gamescope-session-cachyos 2>/dev/null)" || return 1
+    sha="$(sha256sum <"$GS_SESSION" 2>/dev/null)" || return 1
+    printf 'package=%s\nsession_sha256=%s\n' "$pkg" "${sha%% *}"
 }
 
 # --files-only: only the "installed == staged" compare below, for Aura Glass to
 # tell, after a root install run by hand, that the files are the current ones.
-# It needs no root: exit 0 when every file this user can read matches its staged
-# copy, 1 on the first that differs or is missing from a folder this user can
-# read. A file in a folder this user cannot read (the polkit rule) is not judged.
+# It needs no root: exit 0 only when EVERY file install.sh puts down was read and
+# matches its staged copy; 1 on the first that differs, is missing, or cannot be
+# read. A file this user cannot read and has no readable record of (the polkit
+# rule, in a root-only folder, is judged by its recorded hash) is "not checkable",
+# not "matching": the caller then keeps the root part due, or an edit to that
+# file would never be installed.
 if [ "${1:-}" = --files-only ]; then
     for pair in "${STAGED_PAIRS[@]}"; do
         staged="${pair%%|*}" installed="${pair#*|}"
         [ -r "$staged" ] || continue
+        # The rule sits in a root-only folder: judge it by the hash install.sh
+        # recorded in $LIB; with no readable record it is "not checkable" below.
+        if [ "$installed" = "$RULE" ] && [ ! -r "$RULE" ] && [ -r "$LIB/polkit-rule.sha256" ]; then
+            [ "$(cat "$LIB/polkit-rule.sha256")" = "$(staged_sha "$staged")" ] \
+                || { echo "files differ: $RULE is not the staged copy (its recorded hash differs)"; exit 1; }
+            continue
+        fi
         if [ ! -e "$installed" ]; then
-            [ -r "${installed%/*}" ] && [ -x "${installed%/*}" ] || continue
+            [ -r "${installed%/*}" ] && [ -x "${installed%/*}" ] \
+                || { echo "not checkable: $installed (its folder cannot be read without root)"; exit 1; }
             echo "files differ: $installed is missing"
             exit 1
         fi
-        [ -r "$installed" ] || continue
+        [ -r "$installed" ] || { echo "not checkable: $installed (cannot be read without root)"; exit 1; }
         staged_matches "$staged" "$installed" || { echo "files differ: $installed is not the staged copy"; exit 1; }
     done
+    facts="$LIB/gamescope-session.facts"
+    if [ ! -r "$facts" ]; then echo "not checkable: $facts (missing or cannot be read)"; exit 1; fi
+    want="$(facts_expected)" || { echo "not checkable: $facts (this system's gamescope-session facts cannot be read)"; exit 1; }
+    [ "$(cat "$facts")" = "$want" ] || { echo "files differ: $facts is not what install.sh would write now"; exit 1; }
     echo "installed files match the staged copies"
     exit 0
 fi
@@ -62,7 +93,6 @@ os_id=""
 [ -r "$osrel" ] && os_id="$(sed -n 's/^ID=//p' "$osrel" | head -1 | tr -d "\"'")"
 if [ "$os_id" = cachyos ]; then pass "system is CachyOS (ID=cachyos)"; else fail "not CachyOS: $osrel says ID='${os_id:-none}' (this add-on is CachyOS only)"; fi
 if pacman -Qq gamescope-session-cachyos >/dev/null 2>&1; then pass "package gamescope-session-cachyos installed"; else fail "package gamescope-session-cachyos not installed"; fi
-GS_SESSION=/usr/lib/steamos/gamescope-session
 if [ -f "$GS_SESSION" ]; then pass "$GS_SESSION exists"; else fail "$GS_SESSION missing"; fi
 # The launcher's environment was copied from that session script. install.sh saved
 # the package version and the script's hash; a CachyOS update that changes them
@@ -128,8 +158,10 @@ if [ -x "$BIN/switch-to-gamescope.logout" ] && grep -q gnome-session-quit "$BIN/
 else
     fail "no fallback $BIN/switch-to-gamescope.logout"
 fi
+# Not shipped: a private logout setup some users kept from before this add-on. Not
+# needed (the fallback is switch-to-gamescope.logout above), so never a FAIL.
 for f in "$BIN/set-login-session" /etc/systemd/system/session-switch.service; do
-    [ -e "$f" ] && pass "fallback piece present: $f" || fail "fallback piece missing: $f"
+    [ -e "$f" ] && info "older logout setup still present: $f"
 done
 
 # --- swap
@@ -237,6 +269,13 @@ esac
 # A debug helper (watch.sh run as a user unit) that watches the system; not part of the add-on.
 if systemctl --user is-active game-mode-watch.service >/dev/null 2>&1; then
     warn "game-mode-watch (test helper) is running: systemctl --user stop game-mode-watch"
+fi
+
+# --- python-evdev: combo.py reads the pad with it; without it the combo does nothing
+if python3 -I -c 'import evdev' 2>/dev/null; then
+    pass "python-evdev installed (controller combo)"
+else
+    warn "python-evdev missing: the controller combo cannot run (sudo pacman -S python-evdev); the Game Mode button still works"
 fi
 
 # --- tools

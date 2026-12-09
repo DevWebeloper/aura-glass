@@ -215,7 +215,13 @@ render "$SRC/game-mode-keep-apps.service" >"$tpl"
 put "$tpl" "/etc/systemd/system/$UNIT" 644 root:root
 render "$SRC/50-game-mode-keep-apps.rules" >"$tpl"
 put "$tpl" /etc/polkit-1/rules.d/50-game-mode-keep-apps.rules 644 root:root
-rm -f "$tpl"
+# The rule's folder is root-only, so check.sh --files-only cannot read the rule
+# itself. Its hash goes next to the other files, readable by anyone: that is what
+# lets an unprivileged check still tell "installed rule is current" from "not known".
+rulesum="$(mktemp)"
+sha256sum <"$tpl" | cut -d' ' -f1 >"$rulesum"
+put "$rulesum" "$LIB/polkit-rule.sha256" 644 root:root
+rm -f "$tpl" "$rulesum"
 systemctl daemon-reload
 ok "systemd reloaded (the unit is NOT started or enabled; the Game Mode button starts it)"
 
@@ -295,6 +301,13 @@ for f in "$LIB/launcher" "$LIB/root-hook" "$LIB/freezer" "$LIB/bin/steamos-sessi
 done
 [ "$(systemctl show -p LoadState --value "$UNIT")" = loaded ] || die "$UNIT did not load"
 ok "all files in place"
+# Not part of gate(): the add-on itself works without it, so a machine without it
+# still gets the add-on. Only the controller combo (combo.py, copied for the user by
+# Aura Glass) needs python-evdev. Asked as the desktop user with -I, the way the
+# combo unit runs it. Nothing is installed here: this script never installs packages.
+if ! runuser -u "$USER_NAME" -- python3 -I -c 'import evdev' >/dev/null 2>&1; then
+    printf '   note: python-evdev is not installed: the controller combo (View + Menu) will not run until you install it (sudo pacman -S python-evdev) and log in again\n'
+fi
 
 cat <<EOF
 

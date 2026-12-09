@@ -966,12 +966,46 @@ class SwapCli(unittest.TestCase):
         self.assertEqual(fake.calls, [])
         offer.assert_not_called()
 
+    def running(self):
+        (self.rt / "state").write_text("running\n")
+        (self.rt / "game-session").write_text("8\n")
+
+    def test_refused_activate_exits_1(self):
+        # act() only logs a refused "loginctl activate"; the caller must still see a failure
+        self.running()
+        (self.root / "gnome-session").write_text("4\n")
+        fake = FakeLoginctl({"4": FakeLoginctl.gnome()}, active="8", activate_rc=1)
+        rc, _ = self.swap(fake)
+        self.assertEqual(rc, 1)
+
+    def test_login_screen_shown_exits_0(self):
+        self.running()
+        fake = FakeOffer({}, display="8", active="8", gdbus_moves="c1")
+        rc, _ = self.swap(fake)
+        self.assertEqual(rc, 0)
+
+    def test_no_login_screen_possible_exits_1(self):
+        self.running()
+        fake = FakeOffer({}, display="8", active="8", gdbus_rc=1, gdbus_err="nope")
+        rc, _ = self.swap(fake)
+        self.assertEqual(rc, 1)
+
     def test_exception_exits_1(self):
         (self.rt / "state").write_text("running\n")
         (self.rt / "game-session").write_text("8\n")
         (self.root / "gnome-session").write_text("4\n")
         rc, _ = self.swap(mock.Mock(side_effect=OSError("no loginctl")))
         self.assertEqual(rc, 1)
+
+
+class MissingEvdev(unittest.TestCase):
+    def test_main_logs_one_line_and_returns(self):
+        # the unit has Restart=on-failure: a raise here would be a crash loop
+        err = io.StringIO()
+        with mock.patch.dict(sys.modules, {"evdev": None}), contextlib.redirect_stderr(err):
+            self.assertIsNone(combo.main())
+        self.assertIn("python-evdev is missing", err.getvalue())
+        self.assertEqual(len(err.getvalue().splitlines()), 1)
 
 
 class WhyNothing(unittest.TestCase):

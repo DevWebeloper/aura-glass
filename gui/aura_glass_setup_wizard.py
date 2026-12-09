@@ -2072,8 +2072,8 @@ class Window(Adw.ApplicationWindow):
         # Same words as install.sh's text wizard. Shown only while the package
         # has it and this is GNOME 51, which is also when to_argv sends it.
         self.joydesk_card, _switch = self.switch_card(
-            "input-gaming-symbolic", "Joydesk",
-            "Use a game controller on the desktop and lock screen",
+            "input-gaming-symbolic", "Use a game controller on the desktop (Joydesk)",
+            "Joydesk lets the controller drive the desktop and the lock screen",
             self.answers.joydesk,
             lambda on: setattr(self.answers, "joydesk", on))
         self.sync_joydesk_card()

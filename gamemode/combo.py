@@ -23,6 +23,9 @@ so the login manager then starts GNOME. The "long" hold does nothing there.
 The decision waits DEBOUNCE_S after the release: a contact bounce (both buttons
 down again within that time) continues the same hold instead of ending it, so one
 long press can't turn into "swap to GNOME" and straight "swap back".
+"python3 combo.py --swap" is the same swap once, without the pad loop: what
+steamos-session-select runs for Steam's "Switch to Desktop" (exit 0 swapped, 3 game
+mode not running, 1 failed).
 Runs as a systemd user service (game-mode-combo.service). Read-only: it never
 grabs the pad (no EVIOCGRAB), so Joydesk and Steam keep working.
 """
@@ -478,7 +481,8 @@ def open_login_screen(rt, game):
     the screen moved, so the active session is watched for 3 s; if it is still the
     game, or GDM said no, activate a greeter session that already exists.
     login-requested is touched first: end-gnome.sh stops putting the game back once
-    it is newer than its pull-back loop. Logs and reports, never raises."""
+    it is newer than its pull-back loop. Logs and reports, never raises. Returns
+    True only when a login screen really came up (swap_once turns False into exit 1)."""
     try:
         (Path(rt) / "login-requested").touch()
     except OSError as e:
@@ -503,7 +507,7 @@ def open_login_screen(rt, game):
             if moved:
                 log("swap: no GNOME session; GDM showed the login screen")
                 report(rt, "combo: no GNOME session; showing the login screen")
-                return
+                return True
             time.sleep(LOGIN_POLL_S)
         why = "GDM answered but the screen stayed on the game"
     log("CreateTransientDisplay failed: %s" % why)
@@ -516,13 +520,14 @@ def open_login_screen(rt, game):
     if r is not None and r.returncode == 0:
         log("swap: no GNOME session; activated the greeter session %s" % greeter)
         report(rt, "combo: no GNOME session; showing the login screen")
-        return
+        return True
     if r is not None:
         why = r.stderr.strip() or "rc %d" % r.returncode
     elif not greeter:
         why += "; no greeter session found"
     log("could not show the login screen: %s" % why)
     report(rt, "combo: no GNOME session and could not show the login screen: %s" % why)
+    return False
 
 
 def end_gnome(rt):
@@ -546,16 +551,19 @@ def end_gnome(rt):
 
 
 def act(kind, rt, root_state):
+    """Do one combo action. Returns True only when a session switch really happened
+    (loginctl activate answered 0, or a login screen came up): swap_once needs that
+    to tell a swap from a logged failure. The pad loop ignores the value."""
     # "long" doesn't need the GNOME id: end-gnome.sh resolves it itself and logs
     # when there is none, so skip the loginctl calls here.
     ids = read_ids(rt, root_state, resolve=(lambda recorded, game: "") if kind == "long" else resolve_gnome_session)
     if ids is None:
         offer_game_mode(kind)   # game mode is not running: offer to start it, no error
-        return
+        return False
     game, gnome = ids
     if kind == "long":
         end_gnome(rt)
-        return
+        return False
     active = active_session()
     target = pick_target(active, game, gnome)
     if not target:
@@ -563,17 +571,18 @@ def act(kind, rt, root_state):
         # Open the login screen so the user can log in to a new GNOME; the game
         # keeps running, and when game mode ends the stop path finds that GNOME
         # through the user's Display session.
-        open_login_screen(rt, game)
-        return
+        return open_login_screen(rt, game)
     r = subprocess.run(["loginctl", "activate", target], capture_output=True, text=True, timeout=10)
     if r.returncode == 0:
         # Why also the journal: report.txt lives in the runtime dir and is started
         # fresh by each game mode start, so a double switch left no trace.
         log("swap: session %s -> %s (%s)" % (active or "?", target, "GNOME" if target == gnome else "game"))
         report(rt, "combo: switched to session %s" % target)
+        return True
     else:
         log("loginctl activate %s failed: %s" % (target, r.stderr.strip()))
         report(rt, "combo: could not switch to session %s: %s" % (target, r.stderr.strip() or "rc %d" % r.returncode))
+    return False
 
 
 def run_action(kind, rt, root_state):
@@ -592,20 +601,26 @@ def swap_once():
     """steamos-session-select calls this (--swap) for Steam's "Switch to Desktop":
     the same swap as View+Menu, once, without the pad loop. Exit code: 0 the swap
     ran, 3 game mode is not running (that script then closes Steam as before; no
-    offer dialog here, nobody pressed the combo), 1 it failed."""
+    offer dialog here, nobody pressed the combo), 1 it failed (loginctl refused or
+    no login screen could be shown: logged by act, but the caller must know)."""
     rt, root_state = state_dirs()
     try:
         if read_ids(rt, root_state) is None:
             return 3
-        act("swap", rt, root_state)
+        switched = act("swap", rt, root_state)
     except Exception as e:
         log("swap failed: %r" % (e,))
         return 1
-    return 0
+    return 0 if switched else 1
 
 
 def main():
-    import evdev
+    try:
+        import evdev
+    except ImportError:
+        # Exit 0, not 1: the unit has Restart=on-failure, so a failure would crash-loop.
+        log("python-evdev is missing: the controller combo is off (install the distro package python-evdev)")
+        return
     from evdev import ecodes
     rt, root_state = state_dirs()
     devs = {}   # path -> (InputDevice, ComboTracker)
