@@ -1128,8 +1128,8 @@ APP_BLUR_ALLOW_DEFAULT=(
 #
 # `*.exe` is Wine and Proton (issue #29). Proton usually classes a Steam game
 # steam_app_<id>, which `*steam*` already covers, but not every Wine window gets
-# that class: the reporter's Proton game and its launcher came up under their
-# executable names (generalsonlinezh.exe), and nothing here matched them. Under
+# that class: the reporter's Proton game came up under its executable name
+# (generalsonlinezh.exe), and nothing here matched it. Under
 # enable-all such a window is blurred like any app: actor opacity makes the whole
 # frame see-through, a blur stays live behind it, and one covering its monitor
 # without the fullscreen flag also holds unredirect off (sync_scanout in
@@ -1155,20 +1155,28 @@ APP_BLUR_BLOCK_DEFAULT=(
 APP_BLUR_BLOCK_ADDED=('*.exe')
 
 # Lines on stdin -> the same lines plus any APP_BLUR_BLOCK_ADDED pattern this
-# machine has not been given yet. A preview shows the addition but records
-# nothing, so the next real run still makes it.
+# machine has not been given yet. $1 is the --app-blur-block "given" marker.
+#
+# Real runs only. A preview or an adaptive restore writes dconf but not the memo,
+# so adding here would put a pattern in dconf that the memo, and the settings
+# window reading it, does not have. The next real run makes the addition.
+#
+# An explicit list is taken as it is and only recorded as offered: it is the
+# user's whole list, and --app-blur-block "" must still come out empty (the
+# promise in app_blur_lines above).
 app_blur_offer_block() {
-    local offered="$CONF_DIR/app-blur-block-offered" lines pattern
+    local given="$1" offered="$CONF_DIR/app-blur-block-offered" lines pattern
     lines="$(cat)"
-    for pattern in "${APP_BLUR_BLOCK_ADDED[@]}"; do
-        grep -qxF -- "$pattern" "$offered" 2>/dev/null && continue
-        grep -qixF -- "$pattern" <<< "$lines" \
-            || lines="$(printf '%s\n%s' "$lines" "$pattern")"
-        if remembering; then
+    if remembering; then
+        for pattern in "${APP_BLUR_BLOCK_ADDED[@]}"; do
+            grep -qxF -- "$pattern" "$offered" 2>/dev/null && continue
+            if [ -z "$given" ] && ! grep -qixF -- "$pattern" <<< "$lines"; then
+                lines="$(printf '%s\n%s' "$lines" "$pattern")"
+            fi
             mkdir -p "$CONF_DIR"
             printf '%s\n' "$pattern" >> "$offered"
-        fi
-    done
+        done
+    fi
     printf '%s\n' "$lines"
 }
 
@@ -1351,7 +1359,7 @@ apply_app_blur() {
     # this holding the settings window and nothing else, which is a list with
     # nothing of the user's on it rather than a list that ignored them.
     allow_lines="$(printf '%s\n' "$allow_lines" | app_blur_pin_allow)"
-    block_lines="$(printf '%s\n' "$block_lines" | app_blur_offer_block | app_blur_pin_block)"
+    block_lines="$(printf '%s\n' "$block_lines" | app_blur_offer_block "${APP_BLUR_BLOCK_EXPLICIT:-}" | app_blur_pin_block)"
 
     allow="$(printf '%s\n' "$allow_lines" | app_blur_literal)"
     block="$(printf '%s\n' "$block_lines" | app_blur_literal)"
