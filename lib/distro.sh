@@ -89,27 +89,25 @@ REQUIRED_CMDS=(git curl unzip sassc gsettings dconf gnome-extensions python3 gli
 # exposes is a flag that still works from the command line. Failing an install of
 # a *theme* over it would be absurd.
 
-# Find a Python interpreter that has PyGObject (gi module) available.
-# Prefers the system Python (/usr/bin/python3) since distro packages install there,
-# but falls back to PATH python3 if it happens to have the module.
-find_gui_python() {
-    # Try system Python first (where distro packages like python-gobject install)
-    if /usr/bin/python3 -c 'import gi; gi.require_version("Adw", "1"); gi.require_version("Gtk", "4.0"); from gi.repository import Adw, Gtk; import cairo' >/dev/null 2>&1; then
+# The python3 that runs the GTK windows. PyGObject and libadwaita come from the
+# distro's packages, which install into the system interpreter; a python3 that
+# mise, asdf or pyenv puts first on PATH has none of them, so a toolkit
+# installed by the step below still looked missing and the wizard fell back to
+# the terminal (PR #27). The system one wins when it has gi; otherwise PATH's,
+# which is all there is on a distro without /usr/bin/python3. Probing `import gi`
+# alone keeps the pick cheap; gui_toolkit_present is the full check.
+# Copied in bin/aura-glass-settings and bin/aura-glass-update, which run from
+# ~/.local/bin with no lib/ beside them.
+gui_python() {
+    if /usr/bin/python3 -c 'import gi' >/dev/null 2>&1; then
         printf '/usr/bin/python3\n'
-        return 0
-    fi
-    # Fall back to whatever python3 is in PATH
-    if command -v python3 >/dev/null 2>&1 && python3 -c 'import gi; gi.require_version("Adw", "1"); gi.require_version("Gtk", "4.0"); from gi.repository import Adw, Gtk; import cairo' >/dev/null 2>&1; then
+    else
         printf 'python3\n'
-        return 0
     fi
-    return 1
 }
 
 gui_toolkit_present() {
-    local gui_python
-    gui_python="$(find_gui_python)" || return 1
-    "$gui_python" - >/dev/null 2>&1 <<'PY'
+    "$(gui_python)" - >/dev/null 2>&1 <<'PY'
 import gi
 gi.require_version("Adw", "1")
 gi.require_version("Gtk", "4.0")

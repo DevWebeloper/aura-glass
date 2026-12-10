@@ -48,15 +48,11 @@ run_setup_wizard() {
     step "Setup"
     info "opening the setup wizard — this terminal continues once it closes"
 
-    # Use a Python interpreter that has PyGObject (found by find_gui_python).
-    local gui_python
-    gui_python="$(find_gui_python)" || return 2
-
     # Plain redirection rather than a pipe or process substitution, because the
     # exit code is the whole protocol here and only a simple command reports its
     # own. stderr stays attached: a traceback belongs on the screen, and stdout
     # is reserved for the flags.
-    "$gui_python" "$wizard" --repo "$REPO_ROOT" ${gdm_flag:+"$gdm_flag"} >"$out" || rc=$?
+    "$(gui_python)" "$wizard" --repo "$REPO_ROOT" ${gdm_flag:+"$gdm_flag"} >"$out" || rc=$?
 
     if [ "$rc" = 2 ]; then
         rm -f "$out"
