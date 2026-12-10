@@ -1,0 +1,29 @@
+#!/bin/bash
+# game-mode-keep-apps steam-guard. Runs as the desktop user, never as root.
+# Installed to /usr/local/lib/game-mode-keep-apps/steam-guard.
+#
+# The Exec of the steam.desktop override the launcher writes for the length of a
+# game mode run, so GNOME's app grid, search, dash and steam:// links come here.
+# While the game side is paused (another session on screen), game mode's Steam is
+# stopped and cannot answer, so /usr/bin/steam starts a SECOND Steam. On the
+# 2026-12-10 run that left game mode's Steam SIGKILLed: back on the game side
+# gamescope had nothing to show (no signal on the TV) and aborted on the next
+# swap. So block it then, and say why. Any other time pass straight on: game
+# session on screen (Steam hands the link to the running instance), game mode
+# over, or an override left behind by a crash.
+set -u
+RT="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/game-mode-keep-apps"
+if [ "$(cat "$RT/state" 2>/dev/null)" = running ]; then
+    game="$(cat "$RT/game-session" 2>/dev/null)"
+    now="$(loginctl show-seat seat0 -p ActiveSession --value 2>/dev/null)"
+    # Same test as the launcher's watcher: a real other session on screen. An
+    # empty ActiveSession (loginctl failing for a moment) does not pause, so it
+    # does not block either.
+    if [ -n "$game" ] && [ -n "$now" ] && [ "$now" != "$game" ]; then
+        logger -t game-mode-keep-apps "steam-guard: blocked a second Steam (${*:-no arguments}): game mode's Steam is paused"
+        notify-send -a "Game mode" -i steam "Steam is open in game mode" \
+            "Hold View + Menu on the controller to go back to it." 2>/dev/null || true
+        exit 0
+    fi
+fi
+exec /usr/bin/steam "$@"

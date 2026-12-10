@@ -56,6 +56,12 @@ if [ -n "$COMBO_UID" ] && [ "$COMBO_UID" != 0 ] && [ -n "$COMBO_HOME" ]; then
     runuser -u "$COMBO_USER" -- env XDG_RUNTIME_DIR="/run/user/$COMBO_UID" \
         systemctl --user disable --now game-mode-combo.service 2>/dev/null || true
     rm -f -- "$COMBO_HOME/.config/systemd/user/game-mode-combo.service" || true
+    # The launcher's steam.desktop override (steam-guard is removed with the rest of
+    # $LIB below). Only ours: the mark is the launcher's GUARD_MARK.
+    sd="$COMBO_HOME/.local/share/applications/steam.desktop"
+    if grep -qxF "# game-mode-keep-apps: steam-guard (removed when game mode ends)" "$sd" 2>/dev/null; then
+        rm -f -- "$sd" && echo "   removed $sd"
+    fi
     runuser -u "$COMBO_USER" -- env XDG_RUNTIME_DIR="/run/user/$COMBO_UID" \
         systemctl --user daemon-reload 2>/dev/null || true
 else
