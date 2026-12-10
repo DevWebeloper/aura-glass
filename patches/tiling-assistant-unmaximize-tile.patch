@@ -1,0 +1,24 @@
+diff --git a/src/extension/tilingWindowManager.js b/src/extension/tilingWindowManager.js
+index 98f8fe7..b3ad707 100644
+--- a/src/extension/tilingWindowManager.js
++++ b/src/extension/tilingWindowManager.js
+@@ -282,6 +282,19 @@ export class TilingWindowManager {
+                 Util.maximizeWindow(window, Meta.MaximizeFlags.HORIZONTAL);
+         }
+ 
++        // Aura Glass: a window that was maximized a moment ago stayed
++        // maximized when it was tiled to a half (the Tiling Popup or a
++        // keybinding). Its client hasn't answered the unmaximize yet, so its
++        // frame is still the maximized one, and on Mutter 51 the one-way
++        // maximize just above puts the other direction back to that frame:
++        // the half-width move_resize_frame is lost. Bisected in a headless
++        // gnome-shell 51.2 with a GTK4 window: re-sending the same
++        // move_resize_frame after the flag lands the half, and so does
++        // letting the unmaximize land first; a floating window (its resize
++        // just as unanswered, but no unmaximize pending) never needed it.
++        if (wasMaximized && (verticalMaximize || horizontalMaximize))
++            window.move_resize_frame(true, x, y, width, height);
++
+         // Maximized with gaps
+         if (maximize) {
+             this._updateGappedMaxWindowSignals(window);

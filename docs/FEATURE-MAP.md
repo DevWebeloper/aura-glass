@@ -122,6 +122,7 @@ a restart.
 | Extension catalogue | `lib/steps.sh` (arrays, `ext_description`), `bin/aura-glass-ext`, `lib/steps-extensions.sh` |
 | Tiling Assistant's drag-to-top and `tile-maximize` really maximize, so the titlebar button shows restore (`maximize-with-gap` reset unless a screen gap needs it) | `lib/steps-dconf.sh` (`apply_tiling_maximize`, from `apply_gsettings`) |
 | Tiling Assistant no longer aborts GNOME Shell when a monitor is unplugged or switched off mid-drag (KI-51) | `patch_tiling_assistant_extension` + `patches/tiling-assistant-monitor-guard.patch` in `lib/steps-extensions.sh` |
+| A maximized window picked in Tiling Assistant's Tiling Popup un-maximizes into the free half (KI-53) | `patch_tiling_assistant_extension` + `patches/tiling-assistant-unmaximize-tile.patch` in `lib/steps-extensions.sh` |
 | Blur This App (window menu) | `extensions/aura-glass-blur@aura-glass.local/extension.js` → `aura-glass-operation app-blur`. Shown or hidden by `--window-menu` (memo `window-menu`, set in the settings app's Per-app blur) |
 | Mouse wheel switches workspaces while dragging in the overview | `extensions/aura-glass-blur@aura-glass.local/extension.js` (`_attachDragScroll`, `_onDragScroll`) |
 | A window let go near a workspace or thumbnail in the overview still lands there | `extensions/aura-glass-blur@aura-glass.local/extension.js` (`_hookDropTargets`, `_workspaceNear`, `_delegateOtherScreens`) |

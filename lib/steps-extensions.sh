@@ -717,33 +717,56 @@ sys.exit(0 if sys.argv[2] in [str(v).split(".")[0] for v in d.get("shell-version
 # the window's own monitor, and does nothing if that is gone too. The check is
 # against global.display.get_n_monitors(), Mutter's own count, because
 # Main.layoutManager.monitors can still list a monitor Mutter has dropped.
+#
+# patches/tiling-assistant-unmaximize-tile.patch (KI-53): a maximized window
+# tiled to a half (picked in the Tiling Popup, or a tile keybinding) stayed
+# maximized on GNOME 51. tile() unmaximizes, resizes, then sets the one-way
+# maximize flag of a half tile; the client has not answered the unmaximize yet,
+# so the flag puts the window back to its maximized frame. The patch re-sends
+# the same move_resize_frame after the flag, only for a window that was
+# maximized.
+#
 # Applied to the EGO download, so an update that moves the code skips the patch
-# with a warning rather than half-applying it.
+# with a warning rather than half-applying it. Each patch is checked and applied
+# on its own, so an install that already has monitor-guard (every install
+# before KI-53) still gets the second one, and an upstream change that breaks
+# one does not hold back the other.
 patch_tiling_assistant_extension() {
     local target="$EXT_DIR/tiling-assistant@leleat-on-github"
-    local patch="$REPO_ROOT/patches/tiling-assistant-monitor-guard.patch"
+    local name patch done_msg risk
     [ -d "$target" ] || return 0
     # The ceiling is patch_wiggly_extension's: a dotfiles repo above the
     # extension must not become the tree to patch.
     _tiling_assistant_git_apply() {
         ( cd "$target" && GIT_CEILING_DIRECTORIES="$EXT_DIR" git apply "$@" "$patch" ) 2>/dev/null
     }
-    if _tiling_assistant_git_apply --reverse --check; then
-        return 0
-    fi
-    if ! _tiling_assistant_git_apply --check; then
-        warn "Tiling Assistant changed upstream; unplugging a monitor can still crash the shell"
-        return 0
-    fi
-    if [ "${DRY_RUN:-0}" = 1 ]; then
-        info "dry-run: apply $(basename "$patch") to tiling-assistant@leleat-on-github"
-        return 0
-    fi
-    if _tiling_assistant_git_apply; then
-        ok "Tiling Assistant survives a monitor being unplugged"
-    else
-        warn "could not patch Tiling Assistant; unplugging a monitor can still crash the shell"
-    fi
+    for name in monitor-guard unmaximize-tile; do
+        patch="$REPO_ROOT/patches/tiling-assistant-$name.patch"
+        case "$name" in
+            monitor-guard)
+                done_msg="Tiling Assistant survives a monitor being unplugged"
+                risk="unplugging a monitor can still crash the shell" ;;
+            unmaximize-tile)
+                done_msg="Tiling Assistant un-maximizes a window it tiles to a half"
+                risk="a maximized window tiled to a half can stay maximized" ;;
+        esac
+        if _tiling_assistant_git_apply --reverse --check; then
+            continue
+        fi
+        if ! _tiling_assistant_git_apply --check; then
+            warn "Tiling Assistant changed upstream; $risk"
+            continue
+        fi
+        if [ "${DRY_RUN:-0}" = 1 ]; then
+            info "dry-run: apply $(basename "$patch") to tiling-assistant@leleat-on-github"
+            continue
+        fi
+        if _tiling_assistant_git_apply; then
+            ok "$done_msg"
+        else
+            warn "could not patch Tiling Assistant; $risk"
+        fi
+    done
 }
 
 patch_copyous_extension() {
