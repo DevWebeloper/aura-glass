@@ -1,0 +1,128 @@
+/* The top bar menu (_buildPanelMenu in extension.js). GNOME loads this sheet
+ * with the extension, so it holds in every glass mode without an apply.
+ *
+ * The menu's .popup-menu-content is 26px round with 6px padding
+ * (css/shell-20-popup-menus.css). Rows carry no side padding of their own, so
+ * a tile's edge sits 6px in, and its 20px corner (26 - 6) runs parallel to
+ * the menu's.
+ */
+
+.aura-glass-menu-header,
+.aura-glass-menu-modes,
+.aura-glass-menu-footer {
+  padding: 0;
+  spacing: 0;
+}
+
+/* Header: room around the logo so the title block doesn't touch the menu's
+ * rounded corner, which eats ~8px at the top left. */
+.aura-glass-menu-header {
+  padding: 10px 12px 12px 12px;
+}
+
+.aura-glass-menu-header > StBoxLayout {
+  spacing: 12px;
+}
+
+.aura-glass-menu-logo {
+  icon-size: 32px;
+  color: #ffffff;
+}
+
+.aura-glass-menu-title {
+  font-weight: 700;
+  font-size: 1.05em;
+  color: #ffffff;
+}
+
+/* 0.6 white stays readable over the darkest wallpaper the frosted menu blurs. */
+.aura-glass-menu-status {
+  font-size: 0.85em;
+  color: rgba(255, 255, 255, 0.6);
+}
+
+/* Three tiles of one width (homogeneous), 6px apart: the same gap the menu
+ * keeps from its own edge. */
+.aura-glass-menu-tiles {
+  spacing: 6px;
+}
+
+/* The fills match the date menu's hover (0.10) and press (0.16) steps, with a
+ * resting 0.06 so an unchosen tile still reads as a button on glass. */
+.aura-glass-menu-tile {
+  border-radius: 20px;
+  padding: 12px 6px 10px 6px;
+  min-width: 78px;
+  color: #ffffff;
+  background-color: rgba(255, 255, 255, 0.06);
+  transition-duration: 150ms;
+}
+
+.aura-glass-menu-tile:hover,
+.aura-glass-menu-tile:focus {
+  background-color: rgba(255, 255, 255, 0.10);
+}
+
+.aura-glass-menu-tile:active {
+  background-color: rgba(255, 255, 255, 0.16);
+}
+
+/* The chosen profile in the accent, as the checked quick toggles are
+ * (css/shell-40-quick-toggles.css). */
+.aura-glass-menu-tile:checked,
+.aura-glass-menu-tile:checked:hover,
+.aura-glass-menu-tile:checked:focus,
+.aura-glass-menu-tile:checked:active {
+  background-color: -st-accent-color;
+  color: -st-accent-fg-color;
+}
+
+.aura-glass-menu-tile:focus {
+  box-shadow: inset 0 0 0 2px rgba(255, 255, 255, 0.35);
+}
+
+/* 20px icons, 1.25x the menu's 16px, so the drawn shapes read at a glance. */
+.aura-glass-menu-tile-icon {
+  icon-size: 20px;
+  margin-bottom: 6px;
+}
+
+.aura-glass-menu-tile-label {
+  font-size: 0.85em;
+  font-weight: 600;
+}
+
+.aura-glass-menu-footer {
+  padding: 4px 0 2px 0;
+}
+
+.aura-glass-menu-actions {
+  spacing: 10px;
+}
+
+/* Round buttons: 16px icon plus 10px padding each side makes a 36px circle,
+ * the size of GNOME's quick settings round buttons. */
+.aura-glass-menu-action {
+  border-radius: 999px;
+  padding: 10px;
+  color: #ffffff;
+  background-color: rgba(255, 255, 255, 0.06);
+  transition-duration: 150ms;
+}
+
+.aura-glass-menu-action:hover,
+.aura-glass-menu-action:focus {
+  background-color: rgba(255, 255, 255, 0.10);
+}
+
+.aura-glass-menu-action:active {
+  background-color: rgba(255, 255, 255, 0.16);
+}
+
+.aura-glass-menu-action:focus {
+  box-shadow: inset 0 0 0 2px rgba(255, 255, 255, 0.35);
+}
+
+.aura-glass-menu-action StIcon {
+  icon-size: 16px;
+}

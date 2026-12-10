@@ -270,10 +270,12 @@ const ANIMATION_SPEED_STATE_FILES = new Set(Object.values(ANIMATION_SPEED_FILES)
 const ANIMATION_SPEED_MIN = 50;
 const ANIMATION_SPEED_MAX = 300;
 const ANIMATION_SPEED_SHIPPED = 100;
+// The menu tiles' own icons, in this folder. The -symbolic suffix is what
+// makes St recolour them with the tile's text colour.
 const PROFILE_ICONS = {
-    auto: 'view-refresh-symbolic',
-    full: 'weather-clear-symbolic',
-    performance: 'system-run-symbolic',
+    auto: 'profile-auto-symbolic.svg',
+    full: 'profile-glass-symbolic.svg',
+    performance: 'profile-lite-symbolic.svg',
 };
 
 function configPath(...parts) {
@@ -501,8 +503,8 @@ export default class AuraGlassBlurExtension extends Extension {
     enable() {
         this._profileLabels = {
             auto: _('Auto'),
-            full: _('Frost Glass'),
-            performance: _('Performance'),
+            full: _('Glass'),
+            performance: _('Lite'),
         };
         this._fullscreen = false;
         this._focusedWmClass = '';
@@ -1103,7 +1105,7 @@ export default class AuraGlassBlurExtension extends Extension {
             this._indicator = null;
         }
         this._icon = null;
-        this._statusItem = null;
+        this._statusLabel = null;
         this._profileItems = null;
         this._joydeskButton = null;
         this._profileLabels = null;
@@ -1280,6 +1282,12 @@ export default class AuraGlassBlurExtension extends Extension {
 
     // ---- Panel Menu --------------------------------------------------------
 
+    // The menu is three rows, styled by stylesheet.css (aura-glass-menu-*): a
+    // header with the app's icon, its name and the profile's status; the three
+    // profiles as tiles side by side, the chosen one in the accent; and two
+    // round buttons for Joydesk's preferences and the settings app. Each row is
+    // an unreactive menu item, so only the tiles and buttons in it take clicks
+    // and keyboard focus.
     _buildPanelMenu() {
         this._indicator = new PanelMenu.Button(0.0, 'Aura Glass', false);
         this._icon = new St.Icon({
@@ -1288,71 +1296,105 @@ export default class AuraGlassBlurExtension extends Extension {
         });
         this._indicator.add_child(this._icon);
 
-        this._statusItem = new PopupMenu.PopupMenuItem('', {reactive: false});
-        this._statusItem.setSensitive(false);
-        this._indicator.menu.addMenuItem(this._statusItem);
-        this._indicator.menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem());
+        const menu = this._indicator.menu;
+        const row = name => {
+            const item = new PopupMenu.PopupBaseMenuItem({reactive: false, can_focus: false});
+            item.add_style_class_name(`aura-glass-menu-${name}`);
+            menu.addMenuItem(item);
+            return item;
+        };
 
+        const header = new St.BoxLayout({x_expand: true});
+        header.add_child(new St.Icon({
+            icon_name: APP_ICON,
+            style_class: 'aura-glass-menu-logo',
+            y_align: Clutter.ActorAlign.CENTER,
+        }));
+        const titles = new St.BoxLayout({
+            orientation: Clutter.Orientation.VERTICAL,
+            y_align: Clutter.ActorAlign.CENTER,
+        });
+        titles.add_child(new St.Label({text: 'Aura Glass', style_class: 'aura-glass-menu-title'}));
+        this._statusLabel = new St.Label({style_class: 'aura-glass-menu-status'});
+        titles.add_child(this._statusLabel);
+        header.add_child(titles);
+        row('header').add_child(header);
+
+        const tiles = new St.BoxLayout({x_expand: true, style_class: 'aura-glass-menu-tiles'});
+        tiles.layout_manager.homogeneous = true;
         this._profileItems = {};
         for (const profile of PROFILES) {
-            const item = new PopupMenu.PopupImageMenuItem(
-                this._profileLabels[profile], PROFILE_ICONS[profile]);
-            item.connect('activate', () => this._selectProfile(profile));
-            this._profileItems[profile] = item;
-            this._indicator.menu.addMenuItem(item);
+            const content = new St.BoxLayout({
+                orientation: Clutter.Orientation.VERTICAL,
+                x_align: Clutter.ActorAlign.CENTER,
+            });
+            content.add_child(new St.Icon({
+                gicon: Gio.FileIcon.new(this.dir.get_child(PROFILE_ICONS[profile])),
+                style_class: 'aura-glass-menu-tile-icon',
+                x_align: Clutter.ActorAlign.CENTER,
+            }));
+            content.add_child(new St.Label({
+                text: this._profileLabels[profile],
+                style_class: 'aura-glass-menu-tile-label',
+                x_align: Clutter.ActorAlign.CENTER,
+            }));
+            const tile = new St.Button({
+                style_class: 'aura-glass-menu-tile',
+                can_focus: true,
+                x_expand: true,
+                accessible_name: this._profileLabels[profile],
+                child: content,
+            });
+            tile.connect('clicked', () => this._selectProfile(profile));
+            this._profileItems[profile] = tile;
+            tiles.add_child(tile);
         }
-        this._buildSettingsButtons();
-        this._indicator.menu.connect('open-state-changed', (_menu, open) => {
-            if (open) {
-                this._refreshProfileState();
-                this._syncJoydeskButton();
-            }
-        });
-        this._refreshProfileState();
-        Main.panel.addToStatusArea(this.metadata.uuid, this._indicator);
-        this._syncTopBarIcon();
-    }
+        row('modes').add_child(tiles);
 
-    // A row of two round buttons under the modes: Joydesk's own preferences and
-    // the Aura Glass settings app. The row itself takes no clicks, so only the
-    // buttons do.
-    _buildSettingsButtons() {
-        this._indicator.menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem());
-        const row = new PopupMenu.PopupBaseMenuItem({reactive: false, can_focus: false});
-        const box = new St.BoxLayout({
+        menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem());
+        const actions = new St.BoxLayout({
             x_expand: true,
             x_align: Clutter.ActorAlign.CENTER,
-            style: 'spacing: 12px;',
+            style_class: 'aura-glass-menu-actions',
         });
-        const button = (iconName, label, open) => {
-            const b = new St.Button({
-                style_class: 'icon-button',
+        const action = (iconName, label, open) => {
+            const button = new St.Button({
+                style_class: 'aura-glass-menu-action',
                 can_focus: true,
                 accessible_name: label,
-                child: new St.Icon({icon_name: iconName, icon_size: 16}),
+                child: new St.Icon({icon_name: iconName}),
             });
-            b.connect('clicked', () => {
-                this._indicator.menu.close();
+            button.connect('clicked', () => {
+                menu.close();
                 try {
                     open();
                 } catch (error) {
                     Main.notifyError(_('Could not open %s').format(label), error.message);
                 }
             });
-            box.add_child(b);
-            return b;
+            actions.add_child(button);
+            return button;
         };
-        this._joydeskButton = button('input-gaming-symbolic', _('Joydesk Settings'),
+        this._joydeskButton = action('input-gaming-symbolic', _('Joydesk Settings'),
             () => Main.extensionManager.openExtensionPrefs(JOYDESK_UUID, '', {}));
-        button(APP_ICON, _('Aura Glass Settings'), () => {
+        action(APP_ICON, _('Aura Glass Settings'), () => {
             const app = Shell.AppSystem.get_default().lookup_app(`${SELF_WM_CLASS}.desktop`);
             if (!app)
                 throw new Error(_('The settings app is not installed'));
             app.activate();
         });
-        row.add_child(box);
-        this._indicator.menu.addMenuItem(row);
+        row('footer').add_child(actions);
+
+        menu.connect('open-state-changed', (_menu, open) => {
+            if (open) {
+                this._refreshProfileState();
+                this._syncJoydeskButton();
+            }
+        });
+        this._refreshProfileState();
         this._syncJoydeskButton();
+        Main.panel.addToStatusArea(this.metadata.uuid, this._indicator);
+        this._syncTopBarIcon();
     }
 
     // Joydesk is optional, so its button shows only while it is installed.
@@ -1643,15 +1685,12 @@ export default class AuraGlassBlurExtension extends Extension {
     _setPresentation(status) {
         if (this._icon)
             this._icon.icon_name = APP_ICON;
-        if (this._statusItem)
-            this._statusItem.label.text = status;
+        if (this._statusLabel)
+            this._statusLabel.text = status;
         if (!this._profileItems)
             return;
-        for (const profile of PROFILES) {
-            this._profileItems[profile].setOrnament(profile === this._profile
-                ? PopupMenu.Ornament.DOT
-                : PopupMenu.Ornament.NONE);
-        }
+        for (const profile of PROFILES)
+            this._profileItems[profile].checked = profile === this._profile;
     }
 
     _selectProfile(profile) {

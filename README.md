@@ -105,7 +105,7 @@ darker and greyer so white text reads more easily (`--glass-style tinted`,
 window tint colour and window blur brightness, which keep the live blur.
 
 **Adaptive performance** sits on top of Frosted. A top-bar menu offers
-**Auto / Full Glass / Performance**. In *Auto*, blur is dropped temporarily
+**Auto / Glass / Lite**. In *Auto*, blur is dropped temporarily
 while you're on battery, while the GPU is busy (≥ 80 % for ~6 s), or while a game
 you picked is focused and fullscreen. It comes back when the trigger clears.
 Your saved settings are never changed by this. Under the modes, two round
