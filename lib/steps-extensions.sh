@@ -647,7 +647,20 @@ patch_wiggly_extension() {
     _wiggly_git_apply() {
         ( cd "$target" && GIT_CEILING_DIRECTORIES="$EXT_DIR" git apply "$@" "$patch" ) 2>/dev/null
     }
+    # GNOME Shell's own updater swaps any EGO extension for a newer release at
+    # login (see pin_bms_version), and install_ext_ego never fetches one that
+    # is already there, so that updater is the only thing that ever changes
+    # Wiggly. On 2026-12-09 it put stock Wiggly 12 over the patched 10, and the
+    # magnified pointer went back to the stock arrow. A patched copy claims the
+    # same 99999 as Blur My Shell, which EGO answers nothing for. A new GNOME
+    # still gets a new Wiggly: the shell-version test below refetches it.
+    _wiggly_pin_version() {
+        [ "${DRY_RUN:-0}" = 1 ] && return 0
+        grep -q '"version": 99999' "$target/metadata.json" \
+            || sed -i 's/"version": [0-9]*/"version": 99999/' "$target/metadata.json"
+    }
     if _wiggly_git_apply --reverse --check; then
+        _wiggly_pin_version
         return 0
     fi
     # theme.js is this patch's own file, so an install that has it and takes
@@ -656,7 +669,7 @@ patch_wiggly_extension() {
     # scales). Fetched again from EGO and patched fresh; the old copy is put
     # back if the download fails, so Wiggly is never left missing.
     # A copy whose metadata does not name the running shell is fetched again
-    # too: EGO serves Wiggly 8 up to GNOME 50 and Wiggly 10 only for 51, and
+    # too: EGO serves Wiggly 8 up to GNOME 50 and Wiggly 10+ only for 51, and
     # ext_supports_shell lets a 50 build stand on 51, so after a distro upgrade
     # the old, unpatched 8 stayed in place, loaded with validation off, using
     # the pointer watcher and seat calls 10 dropped for 51.
@@ -686,6 +699,7 @@ sys.exit(0 if sys.argv[2] in [str(v).split(".")[0] for v in d.get("shell-version
         return 0
     fi
     if _wiggly_git_apply; then
+        _wiggly_pin_version
         ok "Wiggly follows the cursor theme"
     else
         warn "could not patch Wiggly; its magnified cursor will not follow the cursor theme"

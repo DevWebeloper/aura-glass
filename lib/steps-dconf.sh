@@ -2439,6 +2439,10 @@ apply_wiggly_cursor() {
 
     dconf reset "$base/cursor-path" 2>/dev/null || true
     [ -d "$CONF_DIR/wiggly-cursor" ] && run rm -rf "$CONF_DIR/wiggly-cursor"
+    # A retune or the settings app's Apply never runs install_extensions, so a
+    # Wiggly that GNOME's updater swapped for the stock one stayed stock
+    # whatever was re-applied. A no-op when the patch is already in.
+    patch_wiggly_extension
     return 0
 }
 
