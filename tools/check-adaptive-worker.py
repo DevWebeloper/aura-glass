@@ -133,7 +133,7 @@ def test_reducer_detects_unlisted_games():
     reducer = AdaptiveReducer(sustained=3)
 
     # Proton, Wine and gamescope windows count without being listed
-    for wm_class in ("steam_app_570", "League of Legends.exe", "gamescope"):
+    for wm_class in ("steam_app_570", "steam_app_default", "League of Legends.exe", "gamescope"):
         active, reason = reducer.desired("auto", True, wm_class, False, 20, set())
         assert active, wm_class
         assert reason == "game"
