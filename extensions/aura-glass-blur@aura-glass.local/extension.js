@@ -57,6 +57,8 @@ import {TilePreview} from 'resource:///org/gnome/shell/ui/windowManager.js';
 import {Extension, gettext as _} from 'resource:///org/gnome/shell/extensions/extension.js';
 
 const BMS_UUID = 'blur-my-shell@aunetx';
+// The same id as JOYDESK_UUID in lib/steps.sh, for the menu's Joydesk button.
+const JOYDESK_UUID = 'joydesk@devwebeloper.github.io';
 const BMS_SCHEMA_ID = 'org.gnome.shell.extensions.blur-my-shell.applications';
 // DialogType.LOGOUT in endSessionDialog.js, which doesn't export the enum.
 const END_SESSION_TYPE_LOGOUT = 0;
@@ -1103,6 +1105,7 @@ export default class AuraGlassBlurExtension extends Extension {
         this._icon = null;
         this._statusItem = null;
         this._profileItems = null;
+        this._joydeskButton = null;
         this._profileLabels = null;
 
         if (this._nameOwnerId) {
@@ -1298,13 +1301,64 @@ export default class AuraGlassBlurExtension extends Extension {
             this._profileItems[profile] = item;
             this._indicator.menu.addMenuItem(item);
         }
+        this._buildSettingsButtons();
         this._indicator.menu.connect('open-state-changed', (_menu, open) => {
-            if (open)
+            if (open) {
                 this._refreshProfileState();
+                this._syncJoydeskButton();
+            }
         });
         this._refreshProfileState();
         Main.panel.addToStatusArea(this.metadata.uuid, this._indicator);
         this._syncTopBarIcon();
+    }
+
+    // A row of two round buttons under the modes: Joydesk's own preferences and
+    // the Aura Glass settings app. The row itself takes no clicks, so only the
+    // buttons do.
+    _buildSettingsButtons() {
+        this._indicator.menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem());
+        const row = new PopupMenu.PopupBaseMenuItem({reactive: false, can_focus: false});
+        const box = new St.BoxLayout({
+            x_expand: true,
+            x_align: Clutter.ActorAlign.CENTER,
+            style: 'spacing: 12px;',
+        });
+        const button = (iconName, label, open) => {
+            const b = new St.Button({
+                style_class: 'icon-button',
+                can_focus: true,
+                accessible_name: label,
+                child: new St.Icon({icon_name: iconName, icon_size: 16}),
+            });
+            b.connect('clicked', () => {
+                this._indicator.menu.close();
+                try {
+                    open();
+                } catch (error) {
+                    Main.notifyError(_('Could not open %s').format(label), error.message);
+                }
+            });
+            box.add_child(b);
+            return b;
+        };
+        this._joydeskButton = button('input-gaming-symbolic', _('Joydesk Settings'),
+            () => Main.extensionManager.openExtensionPrefs(JOYDESK_UUID, '', {}));
+        button(APP_ICON, _('Aura Glass Settings'), () => {
+            const app = Shell.AppSystem.get_default().lookup_app(`${SELF_WM_CLASS}.desktop`);
+            if (!app)
+                throw new Error(_('The settings app is not installed'));
+            app.activate();
+        });
+        row.add_child(box);
+        this._indicator.menu.addMenuItem(row);
+        this._syncJoydeskButton();
+    }
+
+    // Joydesk is optional, so its button shows only while it is installed.
+    _syncJoydeskButton() {
+        if (this._joydeskButton)
+            this._joydeskButton.visible = !!Main.extensionManager.lookup(JOYDESK_UUID)?.hasPrefs;
     }
 
     // Hidden rather than destroyed, so the menu's state and _hookWhiteIcons keep
