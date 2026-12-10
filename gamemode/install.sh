@@ -114,7 +114,7 @@ case "$USER_NAME$HOME_DIR" in
     *[\"\$\`\\]* | *$'\t'* | *$'\n'*) die "the user name or home directory has a character this installer cannot template safely (one of: double quote, dollar, backtick, backslash, tab, newline)" ;;
 esac
 
-for f in launcher root-hook freezer bin/steamos-session-select; do
+for f in launcher root-hook freezer steam-guard bin/steamos-session-select; do
     [ -f "$SRC/lib/$f" ] || die "missing $SRC/lib/$f"
 done
 for f in switch-to-gamescope game-mode-keep-apps.service 50-game-mode-keep-apps.rules; do
@@ -196,6 +196,7 @@ tpl="$(mktemp)"
 render "$SRC/lib/root-hook" >"$tpl"
 put "$tpl" "$LIB/root-hook" 755 root:root
 put "$SRC/lib/freezer" "$LIB/freezer" 755 root:root
+put "$SRC/lib/steam-guard" "$LIB/steam-guard" 755 root:root
 put "$SRC/lib/bin/steamos-session-select" "$LIB/bin/steamos-session-select" 755 root:root
 # What the launcher's environment was copied from: the package version and the
 # hash of its session script, for check.sh to compare (a CachyOS update that
@@ -296,7 +297,7 @@ else
 fi
 
 step "6/6 Check"
-for f in "$LIB/launcher" "$LIB/root-hook" "$LIB/freezer" "$LIB/bin/steamos-session-select" "$CUR" "$BIN/game-mode-sound"; do
+for f in "$LIB/launcher" "$LIB/root-hook" "$LIB/freezer" "$LIB/steam-guard" "$LIB/bin/steamos-session-select" "$CUR" "$BIN/game-mode-sound"; do
     bash -n "$f" || die "syntax error in $f"
 done
 [ "$(systemctl show -p LoadState --value "$UNIT")" = loaded ] || die "$UNIT did not load"

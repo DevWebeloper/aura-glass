@@ -523,6 +523,40 @@ fi
 
 gs_pid="" mango_pid="" watch_pid=""
 
+# Steam opened on GNOME while game mode's Steam is paused starts a second Steam,
+# which cost game mode its Steam (see steam-guard). For the length of the run a
+# steam.desktop in the user's applications shadows the system one with steam-guard
+# as its Exec (app grid, search, dash, steam:// links). Marked, so only ours is
+# ever removed, and never written over a steam.desktop the user made. Left behind
+# by a crash it does no harm: steam-guard passes through once game mode is over,
+# and the next run replaces it.
+STEAM_DESK="${XDG_DATA_HOME:-$HOME/.local/share}/applications/steam.desktop"
+GUARD_MARK="# game-mode-keep-apps: steam-guard (removed when game mode ends)"
+steam_guard_on() {
+    local sys=/usr/share/applications/steam.desktop tmp
+    if [ -e "$STEAM_DESK" ] && ! grep -qxF "$GUARD_MARK" "$STEAM_DESK"; then
+        log "$STEAM_DESK is the user's own: a Steam opened on GNOME is not blocked"
+        return 0
+    fi
+    if [ ! -r "$sys" ]; then
+        log "no $sys: a Steam opened on GNOME is not blocked"
+        return 0
+    fi
+    mkdir -p -- "${STEAM_DESK%/*}"
+    tmp="$STEAM_DESK.tmp.$$"
+    { echo "$GUARD_MARK"; sed -E "s#^Exec=(/usr/bin/)?steam( |\$)#Exec=$LIB/steam-guard\2#" "$sys"; } >"$tmp"
+    if grep -q "^Exec=$LIB/steam-guard" "$tmp" && mv -f -- "$tmp" "$STEAM_DESK"; then
+        log "Steam opened on GNOME is blocked while game mode's Steam is paused"
+    else
+        rm -f -- "$tmp"
+        log "$sys does not start /usr/bin/steam: a Steam opened on GNOME is not blocked"
+    fi
+}
+steam_guard_off() {
+    grep -qxF "$GUARD_MARK" "$STEAM_DESK" 2>/dev/null && rm -f -- "$STEAM_DESK"
+    return 0
+}
+
 cleanup() {
     trap - EXIT INT TERM HUP
     # 1. "ended" first: a freezer that is still running stops (freezer checks it).
@@ -560,11 +594,13 @@ cleanup() {
     rm -rf -- "$tmpdir" "$RADV_FORCE_VRS_CONFIG_FILE" "$GAMESCOPE_LIMITER_FILE" "$RT/gamescope.pid" \
         "$RT/leave-requested" "$RT/game-session"
     [ "$(readlink "$linkname" 2>/dev/null)" = "$tmpdir" ] && rm -f "$linkname"
+    steam_guard_off
     echo ended >"$RT/state"
     log "game mode ended"
 }
 trap cleanup EXIT
 trap 'exit 0' INT TERM HUP
+steam_guard_on
 
 # ---- 3. gamescope + Steam ------------------------------------------------
 # Steam runs as gamescope's child (-e = Steam integration), so Steam exiting ends

@@ -24,7 +24,7 @@ warn() { printf 'WARN  %s\n' "$*"; }
 # name the desktop user are staged with @USER@ @UID@ @HOME@; they are filled in
 # for this user, as install.sh does.
 STAGED_PAIRS=()
-for f in launcher root-hook freezer bin/steamos-session-select; do STAGED_PAIRS+=("$HERE/files/lib/$f|$LIB/$f"); done
+for f in launcher root-hook freezer steam-guard bin/steamos-session-select; do STAGED_PAIRS+=("$HERE/files/lib/$f|$LIB/$f"); done
 STAGED_PAIRS+=("$HERE/files/game-mode-keep-apps.service|/etc/systemd/system/$UNIT"
                "$HERE/files/50-game-mode-keep-apps.rules|$RULE"
                "$HERE/files/switch-to-gamescope|$BIN/switch-to-gamescope"
@@ -113,7 +113,7 @@ else
 fi
 
 # --- installed files
-for f in launcher root-hook freezer bin/steamos-session-select; do
+for f in launcher root-hook freezer steam-guard bin/steamos-session-select; do
     if [ -x "$LIB/$f" ]; then
         if bash -n "$LIB/$f" 2>/dev/null; then pass "$LIB/$f"; else fail "$LIB/$f has a syntax error"; fi
     else
