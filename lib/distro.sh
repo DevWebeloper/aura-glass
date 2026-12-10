@@ -88,8 +88,26 @@ REQUIRED_CMDS=(git curl unzip sassc gsettings dconf gnome-extensions python3 gli
 # one optional window and a wizard that has a text twin, and every setting either
 # exposes is a flag that still works from the command line. Failing an install of
 # a *theme* over it would be absurd.
+
+# The python3 that runs the GTK windows. PyGObject and libadwaita come from the
+# distro's packages, which install into the system interpreter; a python3 that
+# mise, asdf or pyenv puts first on PATH has none of them, so a toolkit
+# installed by the step below still looked missing and the wizard fell back to
+# the terminal (PR #27). The system one wins when it has gi; otherwise PATH's,
+# which is all there is on a distro without /usr/bin/python3. Probing `import gi`
+# alone keeps the pick cheap; gui_toolkit_present is the full check.
+# Copied in bin/aura-glass-settings and bin/aura-glass-update, which run from
+# ~/.local/bin with no lib/ beside them.
+gui_python() {
+    if /usr/bin/python3 -c 'import gi' >/dev/null 2>&1; then
+        printf '/usr/bin/python3\n'
+    else
+        printf 'python3\n'
+    fi
+}
+
 gui_toolkit_present() {
-    python3 - >/dev/null 2>&1 <<'PY'
+    "$(gui_python)" - >/dev/null 2>&1 <<'PY'
 import gi
 gi.require_version("Adw", "1")
 gi.require_version("Gtk", "4.0")

@@ -109,7 +109,11 @@ main() {
     # and so whether any of them needs root, is only known once the target is
     # checked out. install.sh --update asks then, and says so in the window.
     if [ -n "${AURA_GLASS_UPDATE_WINDOW:-}" ] && [ -n "${AURA_GLASS_PROGRESS_DIR:-}" ]; then
-        setsid -f python3 "$AURA_GLASS_UPDATE_WINDOW" --dir "$AURA_GLASS_PROGRESS_DIR" \
+        # lib/distro.sh's gui_python, copied like the progress helpers at the
+        # top: the system python3 when it has PyGObject, else PATH's (PR #27).
+        local py=python3
+        /usr/bin/python3 -c 'import gi' >/dev/null 2>&1 && py=/usr/bin/python3
+        setsid -f "$py" "$AURA_GLASS_UPDATE_WINDOW" --dir "$AURA_GLASS_PROGRESS_DIR" \
             --update </dev/null >/dev/null 2>&1 || true
     fi
 

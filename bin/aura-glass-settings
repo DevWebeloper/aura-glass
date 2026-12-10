@@ -18,4 +18,9 @@ if [ ! -f "$APP" ]; then
     exit 1
 fi
 
-exec python3 "$APP" "$@"
+# The system python3 when it has PyGObject, else PATH's: lib/distro.sh's
+# gui_python, copied because this runs from ~/.local/bin with no lib/ beside it.
+# A mise, asdf or pyenv python3 first on PATH has no distro packages (PR #27).
+py=python3
+/usr/bin/python3 -c 'import gi' >/dev/null 2>&1 && py=/usr/bin/python3
+exec "$py" "$APP" "$@"

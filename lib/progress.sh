@@ -127,7 +127,7 @@ progress_replace_update_window() {
     [ -n "$want" ] && [ "${layout:-0}" -lt "$want" ] 2>/dev/null || return 0
 
     rm -f "$PROGRESS_DIR/window-layout"
-    setsid -f python3 "$window" --dir "$PROGRESS_DIR" --update \
+    setsid -f "$(gui_python)" "$window" --dir "$PROGRESS_DIR" --update \
         </dev/null >/dev/null 2>&1 || return 0
     # Up to 5 s: the new window writes window-layout once it has a pid file.
     local i
@@ -180,7 +180,7 @@ progress_begin() {
     progress_event begin pid "$$" log "$PROGRESS_DIR/log" repo "$REPO_ROOT" dry "${DRY_RUN:-0}"
     add_exit_trap 'progress_exit "$?"'
 
-    setsid -f python3 "$window" --dir "$PROGRESS_DIR" </dev/null >/dev/null 2>&1 \
+    setsid -f "$(gui_python)" "$window" --dir "$PROGRESS_DIR" </dev/null >/dev/null 2>&1 \
         || warn "the progress window did not open — everything is still shown here"
 }
 
