@@ -9243,9 +9243,9 @@ class Window(Adw.ApplicationWindow):
         self._adaptive_open_rows = {}
         self._adaptive_games_group = Adw.PreferencesGroup(
             title="Fullscreen performance games",
-            description="Auto finds Steam, Wine and gamescope games by "
-                        "itself. Add other games here; in Auto they turn "
-                        "blur off while fullscreen.")
+            description="Auto turns blur off while a Steam, Wine or "
+                        "gamescope game is open, by itself. Add other games "
+                        "here; in Auto they turn blur off while fullscreen.")
         self._adaptive_games_empty_row = Adw.ActionRow(
             title="No games added yet",
             subtitle="Add from open windows below",

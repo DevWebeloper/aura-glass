@@ -142,6 +142,13 @@ def test_reducer_detects_unlisted_games():
     active, reason = reducer.desired("auto", False, "steam_app_570", False, 20, set())
     assert not active
 
+    # An open game window counts in the background, until it closes
+    active, reason = reducer.desired("auto", False, "firefox", False, 20, set(),
+                                     {"firefox", "steam_app_default"})
+    assert active and reason == "game"
+    active, reason = reducer.desired("auto", False, "firefox", False, 20, set(), {"firefox"})
+    assert not active
+
     # Ordinary apps still don't
     for wm_class in ("firefox", "steam", "org.gnome.Nautilus", "exefile"):
         active, reason = reducer.desired("auto", True, wm_class, False, 20, set())

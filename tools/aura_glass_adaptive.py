@@ -22,6 +22,9 @@ GPU_CLEAR = 65
 # name, and gamescope nests a game in its own window. A process scan can't tell instead: a session started from Steam
 # carries SteamAppId into every child, and an idle launcher keeps Wine alive.
 # Native Linux games still need the list (or trip the GPU trigger).
+# Such a window keeps blur off for as long as it is open, in front or not,
+# and blur comes back when it closes (asked for on 2026-12-10); listed games
+# still count only while fullscreen and focused.
 GAME_CLASS = re.compile(r"^(?:steam_app_\w+|gamescope)$|\.exe$", re.IGNORECASE)
 
 
@@ -168,6 +171,20 @@ def focus_state():
     return bool(re.search(r"\btrue\b", stdout, re.IGNORECASE)), ""
 
 
+def open_window_classes():
+    """Root classes of every open window, from the Shell extension."""
+    try:
+        result = subprocess.run(
+            ["gdbus", "call", "--session", "--dest", BUS_NAME,
+             "--object-path", OBJECT_PATH, "--method", INTERFACE + ".ListWindows"],
+            capture_output=True, text=True, timeout=2, check=False)
+    except (OSError, subprocess.TimeoutExpired):
+        return set()
+    if result.returncode != 0:
+        return set()
+    return set(re.findall(r"\(\s*'([^']*)'\s*,", result.stdout))
+
+
 def recorded_active(directory):
     return read_text(os.path.join(directory, "adaptive-performance", "active")) == "1"
 
@@ -225,7 +242,8 @@ class AdaptiveReducer:
         self.pending = None
         self.samples = 0
 
-    def desired(self, profile, fullscreen_now, focused_wm_class, battery_now, gpu_load, fullscreen_apps):
+    def desired(self, profile, fullscreen_now, focused_wm_class, battery_now, gpu_load, fullscreen_apps,
+                open_classes=()):
         if profile == "full":
             self.gpu_active = False
             self.gpu_high_samples = 0
@@ -253,6 +271,7 @@ class AdaptiveReducer:
 
         game_active = bool(fullscreen_now and focused_wm_class and (
             focused_wm_class in fullscreen_apps or GAME_CLASS.search(focused_wm_class)))
+        game_active = game_active or any(GAME_CLASS.search(wm_class) for wm_class in open_classes)
         battery_active = bool(battery_now)
 
         reasons = []
@@ -301,9 +320,11 @@ def sample(reducer, directory, force=False):
     battery_now = on_battery()
     gpu_load = gpu_busy_percent()
     fullscreen_apps = read_fullscreen_apps(directory)
+    open_classes = open_window_classes() if profile == "auto" else set()
 
     desired, reason = reducer.desired(
-        profile, fullscreen_now, focused_wm_class, battery_now, gpu_load, fullscreen_apps)
+        profile, fullscreen_now, focused_wm_class, battery_now, gpu_load, fullscreen_apps,
+        open_classes)
     current = recorded_active(directory)
     transition = reducer.transition(current, desired, reason, force)
     if transition is None:
