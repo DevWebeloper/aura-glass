@@ -134,7 +134,7 @@ CUSTOMOSD_REF="334ac17e9348"     # last upstream commit; patched for GNOME 50
 # GNOME 51 only, so nothing else fetches it.
 JOYDESK_UUID="joydesk@devwebeloper.github.io"
 JOYDESK_REPO="https://github.com/DevWebeloper/joydesk.git"
-JOYDESK_REF="d36356dbf36e"     # the v0.2.2 tag (2026-12-10): a full screen browser, web app or video player no longer pauses the pad (a full screen YouTube video stopped it); v0.2.1 brought the new default buttons (D-pad volume and workspaces, LT slow pointer, RT Backspace, stick clicks mute and play/pause), dead zone 0.05, middle button leaves a game; v0.2.0 moved pause to Select+Guide, so View+Menu stays free for the game mode popup
+JOYDESK_REF="e871639f2c08"     # the v0.2.3 tag (2026-12-10): the middle button leaves a full screen game that cannot be minimized (a Wine window without a minimize box) by putting it under the other windows; v0.2.2: a full screen browser, web app or video player no longer pauses the pad (a full screen YouTube video stopped it); v0.2.1 brought the new default buttons (D-pad volume and workspaces, LT slow pointer, RT Backspace, stick clicks mute and play/pause), dead zone 0.05, middle button leaves a game; v0.2.0 moved pause to Select+Guide, so View+Menu stays free for the game mode popup
 
 COLLOID_REPO="https://github.com/vinceliuice/Colloid-icon-theme.git"
 COLLOID_REF="c9e702beb96f"
