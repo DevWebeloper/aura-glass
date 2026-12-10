@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16">
+  <!-- Glass: a frosted pane, a rounded square with two shine streaks. Fills only:
+       St recolours a -symbolic.svg by overriding fill, so a stroke would paint solid. -->
+  <path fill="#222" fill-rule="evenodd" d="M4.5 1h7A3.5 3.5 0 0 1 15 4.5v7a3.5 3.5 0 0 1-3.5 3.5h-7A3.5 3.5 0 0 1 1 11.5v-7A3.5 3.5 0 0 1 4.5 1zm0 1.5a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h7a2 2 0 0 0 2-2v-7a2 2 0 0 0-2-2z"/>
+  <path fill="#222" d="M4 8.6 8.6 4h2L4 10.6z"/>
+  <path fill="#222" d="M7.4 12 12 7.4v1.6L9 12z"/>
+</svg>

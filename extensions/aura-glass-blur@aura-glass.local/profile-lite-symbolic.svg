@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16">
+  <!-- Lite: a feather-light leaf with its vein cut out. Fills only (see
+       profile-glass-symbolic.svg). -->
+  <path fill="#222" fill-rule="evenodd" d="M14.5 1.5C8 1.5 2.5 4.5 2.5 10.2c0 1 .2 1.9.6 2.7L1.3 14.7l1 1 1.8-1.8c.8.4 1.7.6 2.7.6 5.7 0 7.7-5.6 7.7-13zM5.3 13.2l5.8-5.8-.9-.9-5.8 5.8z"/>
+</svg>

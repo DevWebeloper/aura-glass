@@ -303,8 +303,8 @@ BLUR_BRIGHTNESS_SNAP = 4
 # top bar menu uses (_profileLabels in the helper extension.js).
 ADAPTIVE_PROFILES = [
     ("auto", "Auto"),
-    ("full", "Frost Glass"),
-    ("performance", "Performance"),
+    ("full", "Glass"),
+    ("performance", "Lite"),
 ]
 
 # --popup-opacity, in the windows' own unit: POPUP_OPACITY_MIN and
