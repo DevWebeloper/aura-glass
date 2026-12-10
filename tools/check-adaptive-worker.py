@@ -129,6 +129,25 @@ def test_reducer_fullscreen_app():
     assert not active
 
 
+def test_reducer_detects_unlisted_games():
+    reducer = AdaptiveReducer(sustained=3)
+
+    # Proton, Wine and gamescope windows count without being listed
+    for wm_class in ("steam_app_570", "League of Legends.exe", "gamescope"):
+        active, reason = reducer.desired("auto", True, wm_class, False, 20, set())
+        assert active, wm_class
+        assert reason == "game"
+
+    # Only while fullscreen and focused
+    active, reason = reducer.desired("auto", False, "steam_app_570", False, 20, set())
+    assert not active
+
+    # Ordinary apps still don't
+    for wm_class in ("firefox", "steam", "org.gnome.Nautilus", "exefile"):
+        active, reason = reducer.desired("auto", True, wm_class, False, 20, set())
+        assert not active, wm_class
+
+
 def test_reducer_multiple_reasons():
     reducer = AdaptiveReducer(sustained=1)
     apps = {"game.exe"}
@@ -298,6 +317,7 @@ def main():
     test_reducer_battery_trigger()
     test_reducer_gpu_hysteresis()
     test_reducer_fullscreen_app()
+    test_reducer_detects_unlisted_games()
     test_reducer_multiple_reasons()
     test_reducer_missing_data()
     test_config_persistence()

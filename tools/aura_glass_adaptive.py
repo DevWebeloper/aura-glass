@@ -15,6 +15,13 @@ INTERFACE = "io.github.DevWebeloper.AuraGlass"
 PROFILES = ("auto", "full", "performance")
 GPU_ENTER = 80
 GPU_CLEAR = 65
+# Window classes that count as a game in Auto without being in the list:
+# Proton names every Steam game's window steam_app_<id>, Wine (Lutris, Heroic,
+# Bottles, Riot) keeps the .exe name, and gamescope nests a game in its own
+# window. A process scan can't tell instead: a session started from Steam
+# carries SteamAppId into every child, and an idle launcher keeps Wine alive.
+# Native Linux games still need the list (or trip the GPU trigger).
+GAME_CLASS = re.compile(r"^(?:steam_app_\d+|gamescope)$|\.exe$", re.IGNORECASE)
 
 
 def config_dir():
@@ -243,7 +250,8 @@ class AdaptiveReducer:
             else:
                 self.gpu_high_samples = 0
 
-        game_active = bool(fullscreen_now and focused_wm_class and focused_wm_class in fullscreen_apps)
+        game_active = bool(fullscreen_now and focused_wm_class and (
+            focused_wm_class in fullscreen_apps or GAME_CLASS.search(focused_wm_class)))
         battery_active = bool(battery_now)
 
         reasons = []

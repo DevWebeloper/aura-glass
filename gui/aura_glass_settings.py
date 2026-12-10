@@ -9225,7 +9225,7 @@ class Window(Adw.ApplicationWindow):
         self._adaptive_profile_row = Adw.ComboRow(
             title="Profile",
             subtitle="Auto pauses blur on battery, under a busy GPU and "
-                     "in the fullscreen games below")
+                     "in fullscreen games")
         profile_model = Gtk.StringList()
         for _id, label in ADAPTIVE_PROFILES:
             profile_model.append(label)
@@ -9243,7 +9243,9 @@ class Window(Adw.ApplicationWindow):
         self._adaptive_open_rows = {}
         self._adaptive_games_group = Adw.PreferencesGroup(
             title="Fullscreen performance games",
-            description="In Auto, these turn blur off while fullscreen.")
+            description="Auto finds Steam, Wine and gamescope games by "
+                        "itself. Add other games here; in Auto they turn "
+                        "blur off while fullscreen.")
         self._adaptive_games_empty_row = Adw.ActionRow(
             title="No games added yet",
             subtitle="Add from open windows below",
