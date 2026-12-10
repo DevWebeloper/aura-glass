@@ -65,6 +65,7 @@ When you fix one, move it to the bottom section with the commit that fixed it.
 | [KI-49](#ki-49) | Medium | **Fixed** (`feature/save-look`, needs a live check) | `--reset` forgot only some choices, and three settings stayed live at their old value |
 | [KI-50](#ki-50) | High | **Fixed** (`feature/save-look`) | A retune that changed icons, cursor or font made GNOME Shell restart every extension, and could take the session down |
 | [KI-51](#ki-51) | High | **Fixed** (uncommitted, needs a live check) | Tiling Assistant 56 aborts GNOME Shell when a monitor is unplugged, switched off or re-laid-out during a drag, resize or tile |
+| [KI-53](#ki-53) | Medium | **Fixed** | A maximized window picked in Tiling Assistant's Tiling Popup is raised but stays maximized instead of filling the free half |
 
 ---
 
@@ -1527,6 +1528,51 @@ upstream change skips it with a warning.
 turning it off: `coredumpctl list gnome-shell` shows no new SIGABRT. Checked
 off the desktop only: the patch applies to a fresh v56 download, reverses
 cleanly, and every changed file passes `node --check`.
+
+---
+
+## KI-53
+
+**A maximized window picked in the Tiling Popup stays maximized** (fixed;
+2026-12-10)
+
+**Symptom.** Tile window A to one half; Tiling Assistant's Tiling Popup asks
+which window fills the other half. Picking a window B that is maximized raises
+and focuses B but leaves it maximized (full width). A floating B works. Seen on
+GNOME Shell 51.2, Wayland, Tiling Assistant 56. Tiling a maximized window to a
+half with a Tiling Assistant keybinding goes through the same code.
+
+**Root cause.** The popup calls `TilingWindowManager.tile()` like every other
+path. `tile()` (`tilingWindowManager.js:165-170` in v56) unmaximizes B, then
+`move_frame` + `move_resize_frame` to the half, then, because a half spans the
+whole work-area height, `set_maximize_flags(VERTICAL)` (`:273-282`). The
+client has not answered the unmaximize yet, so B's frame is still the
+maximized one, and on Mutter 51 the one-way maximize puts the horizontal
+geometry back to that frame: the half-width request is lost and B ends at
+`0,y 1920x1048` with only the vertical flag. Bisected in a headless gnome-shell
+51.2 with a GTK4 window, calling the same Mutter methods one by one: without
+the flag call the half lands, and so it does when the unmaximize is given
+300 ms to land first. A floating window (its resize just as unanswered, but no
+unmaximize pending) and a quarter tile (no flag) were never affected;
+animations on or off make no difference. Not the Aura Glass Helper (it only
+reads maximize state). `unmaximize()` itself works: the flags clear at once,
+the frame follows when the client answers.
+
+**Fix.** `patches/tiling-assistant-unmaximize-tile.patch` re-sends the same
+`move_resize_frame(true, x, y, width, height)` right after the vertical or
+horizontal flag, only when the window was maximized. Headless, the maximized
+window then lands at `960,32 960x1048` with the vertical flag, with and without
+the tile animation; left half, top half (the horizontal branch) and a
+right-to-left re-tile land too. `patch_tiling_assistant_extension` now checks and applies
+each Tiling Assistant patch on its own (monitor-guard first), so an install
+that already has monitor-guard gets just the new one.
+
+**Verify.** Maximize B, tile A to a half, pick B in the Tiling Popup: B fills
+the other half. Also with a keybinding (Super+Left/Right on a maximized
+window). Checked headless (51.2, GTK4 client): the patch applies to a
+fresh v56 tree and on top of monitor-guard, reverses cleanly, and the
+patched file passes `node --check`. Confirmed live on the main PC
+(2026-12-10): the picked maximized window fills the free half.
 
 ---
 
