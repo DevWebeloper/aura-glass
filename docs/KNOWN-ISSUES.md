@@ -1673,5 +1673,13 @@ an explicit `--app-blur-block` list is left as given. Checked with
 `check-app-blur-lists.sh` and a fixture run of `apply_app_blur` (adaptive,
 real, repeat, explicit empty). Not checked live.
 
+Since 2026-12-10 (on main after v0.4.7), the `auto` profile (the Auto tile)
+also turns blur off by itself while any window whose class is
+`steam_app_<id>`, `steam_app_default`, `gamescope` or ends in `.exe` is open,
+in front or not, and brings it back when that window closes (`GAME_CLASS` and
+`open_window_classes` in `tools/aura_glass_adaptive.py`). The `full` profile
+(Glass), the one the reporter used, does not do this. Checked with
+`check-adaptive-worker.py`. Not checked live.
+
 **Next.** A live run of the game with `--window-blur` off, then on with the game
 blocked, then with `sync_scanout` disabled, would separate the three.
