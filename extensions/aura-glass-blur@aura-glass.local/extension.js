@@ -1528,7 +1528,7 @@ export default class AuraGlassBlurExtension extends Extension {
             description: _('Keep GNOME Open: your apps pause and come back as they were.\nClose GNOME: frees memory for the game, but closes your apps.'),
         }));
         dialog.contentLayout.add_child(this._gameModePad(running
-            ? _('Hold View + Menu on your controller for 1 second to switch between the game and GNOME.')
+            ? _('Hold View + Menu on your controller for 1 second: in the game it shows GNOME, on GNOME it opens this.')
             : _('Hold View + Menu on your controller for 1 second to open this.')));
 
         const finish = choice => {

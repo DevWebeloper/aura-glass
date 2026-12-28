@@ -3,7 +3,10 @@
 
 Decided on RELEASE (when either button comes up), by how long BOTH were down:
   under 1 s       nothing
-  1 s up to 5 s   SWAP between GNOME and the game, if game mode runs
+  1 s up to 5 s   SWAP, if game mode runs: from the game straight to GNOME. On
+                  GNOME the Aura Glass Helper asks first (back to the game, end
+                  game mode, cancel); straight to the game where it can't ask
+                  (lock screen, full-screen window, no Helper)
   5 s or more     LONG: "End GNOME": starts end-gnome.sh as the user unit
                   game-mode-end-gnome (only while game mode runs). It shows GNOME,
                   asks, and on "End GNOME" logs GNOME out to free its memory.
@@ -295,10 +298,11 @@ def game_unit_state():
         return ""
 
 
-def ask_game_mode():
+def ask_game_mode(running=False):
     """Ask the Helper to open its game mode dialog. True if it did. The Helper
     answers false when it refuses (a full-screen window is focused, game mode is
-    not available). Logs and returns False on any failure, never raises."""
+    not available). Logs and returns False on any failure, never raises.
+    running: game mode runs, so the "nothing to switch to" line would be wrong."""
     env = dict(os.environ)
     if not env.get("DBUS_SESSION_BUS_ADDRESS"):
         # a systemd user service normally has it; if not, the user bus is here
@@ -313,7 +317,7 @@ def ask_game_mode():
     if r.returncode != 0:
         err = r.stderr.strip()
         log("AskGameMode failed: %s" % (err or "rc %d" % r.returncode))
-        if "ServiceUnknown" in err or "NameHasNoOwner" in err:
+        if not running and ("ServiceUnknown" in err or "NameHasNoOwner" in err):
             # Why the extra line: this is what a press in the old logout-style Game
             # Mode gives (a wayland session without the Helper), and the raw D-Bus
             # error did not say that there is simply nothing to switch to.
@@ -550,10 +554,12 @@ def end_gnome(rt):
         log("systemd-run end-gnome failed: %s" % r.stderr.strip())
 
 
-def act(kind, rt, root_state):
+def act(kind, rt, root_state, ask=False):
     """Do one combo action. Returns True only when a session switch really happened
     (loginctl activate answered 0, or a login screen came up): swap_once needs that
-    to tell a swap from a logged failure. The pad loop ignores the value."""
+    to tell a swap from a logged failure. The pad loop ignores the value.
+    ask: somebody held the pad buttons, so a swap away from GNOME opens the Helper's
+    dialog instead (KI-55). Off for --swap: Steam's menu already was the question."""
     # "long" doesn't need the GNOME id: end-gnome.sh resolves it itself and logs
     # when there is none, so skip the loginctl calls here.
     ids = read_ids(rt, root_state, resolve=(lambda recorded, game: "") if kind == "long" else resolve_gnome_session)
@@ -572,6 +578,13 @@ def act(kind, rt, root_state):
         # keeps running, and when game mode ends the stop path finds that GNOME
         # through the user's Display session.
         return open_login_screen(rt, game)
+    if ask and gnome and active == gnome:
+        # The way to "End Game Mode" from the pad. The Helper is off on the lock
+        # screen and refuses over a full-screen window: swap directly there, or the
+        # pad could not get back to the game.
+        if ask_game_mode(running=True):
+            return False
+        log("swap: no dialog on GNOME, switching straight to the game")
     r = subprocess.run(["loginctl", "activate", target], capture_output=True, text=True, timeout=10)
     if r.returncode == 0:
         # Why also the journal: report.txt lives in the runtime dir and is started
@@ -587,7 +600,7 @@ def act(kind, rt, root_state):
 
 def run_action(kind, rt, root_state):
     try:
-        act(kind, rt, root_state)
+        act(kind, rt, root_state, ask=True)
     except Exception as e:   # never die on one action
         log("action %s failed: %r" % (kind, e))
 
