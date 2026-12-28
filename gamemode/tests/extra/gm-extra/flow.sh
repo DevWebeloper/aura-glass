@@ -109,6 +109,8 @@ chk "1 game session id written" '[ "$(cat "$RT/game-session" 2>/dev/null)" = 7 ]
 # 2. apps frozen once the game is on screen
 phase freeze1
 waitfor "$RT/report.txt" 'freeze done'; f1=$?
+# libseat hands gamescope's XDG_SESSION_TYPE to logind; "x11" there made GDM unlock the game session (KI-54)
+chk "2 gamescope got no XDG_SESSION_TYPE" '[ "$(cat "$ST/gs_session_type" 2>/dev/null)" = unset ]' "got: $(cat "$ST/gs_session_type" 2>/dev/null)"
 chk "2 launcher froze the apps (report: freeze done)" '[ "$f1" = 0 ]' "$(tail -5 "$RT/report.txt" 2>/dev/null | tr '\n' '|')"
 fz="$(frozen_units)"
 chk "2 exactly the allow-listed apps are frozen" '[ "$fz" = "$(printf "%s\n" $APPS | sort | tr "\n" " ")" ]' "frozen: $fz"

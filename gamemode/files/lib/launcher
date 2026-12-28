@@ -447,6 +447,7 @@ if [ -x "$gen" ]; then
 fi
 
 # Apps inside gamescope are X11 clients (gamescope-session.service sets the same).
+# gamescope itself must not get this one: see where it is started (section 3).
 export XDG_SESSION_TYPE=x11
 export XDG_CURRENT_DESKTOP=gamescope
 export DESKTOP_SESSION=gamescope-session
@@ -607,9 +608,16 @@ steam_guard_on
 # gamescope, which ends this script and the unit. DRI_PRIME from environment.d is
 # kept for Steam and games but not given to gamescope itself (single GPU; the
 # manual test that worked ran gamescope without it).
+# XDG_SESSION_TYPE is taken away from gamescope too (KI-54): libseat passes it on
+# to logind (SetType), and "x11" makes this tty login count as a graphical session.
+# GDM cannot tell which session a gnome-shell run by the user manager belongs to,
+# so it takes the user's newest graphical one: a password typed on GNOME's lock
+# screen then unlocked the game session and GNOME stayed locked. Without it the
+# session stays "tty" and only GNOME is left to pick. Steam still gets x11:
+# gamescope sets that for its child itself.
 steam_env=()
 [ -n "${DRI_PRIME:-}" ] && steam_env=(env "DRI_PRIME=$DRI_PRIME")
-env -u DRI_PRIME gamescope \
+env -u DRI_PRIME -u XDG_SESSION_TYPE gamescope \
     --generate-drm-mode "${DRM_MODE:-fixed}" \
     --xwayland-count "${XWAYLAND_COUNT:-2}" \
     --default-touch-mode "${TOUCH_MODE:-4}" \
