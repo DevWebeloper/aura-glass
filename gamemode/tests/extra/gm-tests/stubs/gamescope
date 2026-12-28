@@ -4,6 +4,7 @@ log(){ printf "%s %s %s\n" "$(cat "$S/phase" 2>/dev/null)" "$n" "$*" >>"$GM_LOG"
 q(){ printf "%s %s %s\n" "$(cat "$S/phase" 2>/dev/null)" "$n" "$*" >>"$GM_LOG.q"; }
 unknown(){ log "UNKNOWN-VERB $*"; echo "stub $n: unknown $*" >&2; exit 99; }
 SL=/usr/bin/sleep
+echo "${XDG_SESSION_TYPE-unset}" >"$S/gs_session_type"
 log "$*"; mode="$(cat "$S/gs_mode" 2>/dev/null || echo ok)"
 fifo=""; a=("$@"); for ((i=0;i<${#a[@]};i++)); do [ "${a[i]}" = -R ] && fifo="${a[i+1]}"; done
 touch "$S/proc/gamescope"; trap "rm -f $S/proc/gamescope; log gamescope-term; exit 0" TERM

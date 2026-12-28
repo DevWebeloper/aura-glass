@@ -225,7 +225,7 @@ class Harness:
             # more round at the end lets that happen; Stop comes after it.
             self.step(adv=0.1)
 
-        def rec(kind, rt, root_state):
+        def rec(kind, rt, root_state, ask=False):
             h.acts.append(kind)
 
         patches = [
@@ -956,6 +956,12 @@ class ActThroughMain(Base):
         self.h.game_mode()
         s = self.go(hold=(0, 1.5))
         self.assertEqual(calls(s, "loginctl activate"), ["loginctl activate 2"])
+
+    def test_swap_on_gnome_while_running_asks_via_main(self):
+        self.h.game_mode()
+        s = self.go(hold=(0, 1.5), path_kw=dict(active="2", gdbus=(0, "(true,)")))
+        self.assertEqual(len(calls(s, "gdbus")), 1)
+        self.assertEqual(calls(s, "loginctl activate"), [])
 
     def test_loginctl_missing_loop_survives_and_next_combo_works(self):
         self.h.game_mode()

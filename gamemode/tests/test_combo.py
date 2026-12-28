@@ -518,7 +518,8 @@ class LongHold(unittest.TestCase):
 
 class OfferGameMode(unittest.TestCase):
     """act() while game mode is NOT running: ask the Helper for its dialog
-    (D-Bus AskGameMode) if the unit is fully down and GNOME is on the screen."""
+    (D-Bus AskGameMode) if the unit is fully down and GNOME is on the screen.
+    And while it runs: a pad swap away from GNOME asks too (run_action, KI-55)."""
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -624,17 +625,54 @@ class OfferGameMode(unittest.TestCase):
             self.act("swap", fake)
         self.assertEqual(fake.envs[0]["DBUS_SESSION_BUS_ADDRESS"], "unix:path=/x/bus")
 
-    def test_running_never_asks_the_helper(self):
-        for kind in ("swap", "long"):
-            (self.rt / "state").write_text("running\n")
-            (self.rt / "game-session").write_text("8\n")
-            (self.root / "gnome-session").write_text("4\n")
-            fake = self.gnome()
-            r = type("R", (), {"returncode": 0, "stdout": "", "stderr": ""})()
-            with mock.patch.object(combo.subprocess, "run", side_effect=lambda c, **k: fake(c, **k) if c[0] != "systemd-run" else r):
-                combo.act(kind, self.rt, self.root)
-            self.assertEqual(fake.asked(), [], kind)
-            self.assertFalse(any(c[0] == "systemctl" for c in fake.calls), kind)
+    def press_running(self, kind, fake, how=None):
+        """One pad press (or `how`) while game mode runs: game 8, GNOME 4."""
+        (self.rt / "state").write_text("running\n")
+        (self.rt / "game-session").write_text("8\n")
+        (self.root / "gnome-session").write_text("4\n")
+        r = type("R", (), {"returncode": 0, "stdout": "", "stderr": ""})()
+        err = io.StringIO()
+        with mock.patch.object(combo.subprocess, "run", side_effect=lambda c, **k: fake(c, **k) if c[0] != "systemd-run" else r), \
+                contextlib.redirect_stderr(err):
+            (how or combo.run_action)(kind, self.rt, self.root)
+        self.assertFalse(any(c[0] == "systemctl" for c in fake.calls), kind)
+        return err.getvalue()
+
+    def test_running_on_gnome_asks_instead_of_switching(self):
+        fake = self.gnome()
+        self.assertEqual(self.press_running("swap", fake), "")
+        self.assertEqual(len(fake.asked()), 1)
+        self.assertEqual(fake.activated(), [])
+
+    def test_running_on_gnome_switches_when_the_helper_cannot_ask(self):
+        cases = {
+            "full-screen window": self.gnome(gdbus_out="(false,)\n"),
+            "lock screen": self.gnome(gdbus_rc=1, gdbus_err="Error: org.freedesktop.DBus.Error.ServiceUnknown"),
+        }
+        for name, fake in cases.items():
+            err = self.press_running("swap", fake)
+            self.assertEqual(len(fake.asked()), 1, name)
+            self.assertEqual(fake.activated(), ["8"], name)
+            self.assertNotIn("press ignored", err, name)
+
+    def test_running_in_the_game_or_at_the_login_screen_never_asks(self):
+        for active, target in (("8", "4"), ("99", "8")):
+            fake = FakeOffer({"4": FakeLoginctl.gnome()}, active=active)
+            self.press_running("swap", fake)
+            self.assertEqual(fake.asked(), [], active)
+            self.assertEqual(fake.activated(), [target], active)
+
+    def test_running_long_hold_never_asks_the_helper(self):
+        fake = self.gnome()
+        self.press_running("long", fake)
+        self.assertEqual(fake.asked(), [])
+
+    def test_running_swap_without_the_pad_never_asks(self):
+        # --swap (steamos-session-select) calls act() without ask
+        fake = self.gnome()
+        self.press_running("swap", fake, how=combo.act)
+        self.assertEqual(fake.asked(), [])
+        self.assertEqual(fake.activated(), ["8"])
 
 
 class Pad(unittest.TestCase):

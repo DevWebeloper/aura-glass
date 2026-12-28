@@ -66,6 +66,8 @@ When you fix one, move it to the bottom section with the commit that fixed it.
 | [KI-50](#ki-50) | High | **Fixed** (`feature/save-look`) | A retune that changed icons, cursor or font made GNOME Shell restart every extension, and could take the session down |
 | [KI-51](#ki-51) | High | **Fixed** (uncommitted, needs a live check) | Tiling Assistant 56 aborts GNOME Shell when a monitor is unplugged, switched off or re-laid-out during a drag, resize or tile |
 | [KI-53](#ki-53) | Medium | **Fixed** | A maximized window picked in Tiling Assistant's Tiling Popup is raised but stays maximized instead of filling the free half |
+| [KI-54](#ki-54) | High | **Fixed** (2026-12-28, needs a live check) | Game mode: after GNOME locks beside the game, the right password leaves it on the lock screen |
+| [KI-55](#ki-55) | Low | **Fixed** (2026-12-28, needs a live check) | Game mode: View + Menu on GNOME goes straight back to the game instead of opening the popup |
 
 ---
 
@@ -1573,6 +1575,60 @@ window). Checked headless (51.2, GTK4 client): the patch applies to a
 fresh v56 tree and on top of monitor-guard, reverses cleanly, and the
 patched file passes `node --check`. Confirmed live on the main PC
 (2026-12-10): the picked maximized window fills the free half.
+
+## KI-54
+
+**The right password leaves GNOME on the lock screen while game mode runs**
+([#30](https://github.com/DevWebeloper/aura-glass/issues/30)).
+
+**Symptom.** Switch to game mode with **Keep GNOME Open**, let GNOME lock
+beside the game, switch back and type the password: it is accepted, and the
+lock screen stays.
+
+**Root cause.** *Code-read, and GDM's choice of session shown on a fixture; not
+reproduced on a live desktop.* `gamemode/files/lib/launcher` exported
+`XDG_SESSION_TYPE=x11` for the apps inside gamescope, and gamescope got it too.
+libseat's logind backend passes that value to logind (`SetType`), so the game's
+tty login turned into a graphical session. GNOME Shell runs under the user
+manager, where GDM cannot map its process to a session, so
+`gdm_find_display_session` guesses among the user's graphical sessions. GDM 50.0,
+51.0 and 51.2 take the newest, which is the game, and unlock that one. The
+shell waits for `Unlock` on its own session. GDM 48.0 and 49.0 take the oldest,
+which is normally GNOME.
+
+**Fix.** gamescope is started without `XDG_SESSION_TYPE`, so the game session
+keeps the type `tty` and GNOME is the only graphical one. gamescope sets `x11`
+for Steam itself, and the launcher's other children still get it. The add-on's
+root files have to be installed again for this to reach a machine.
+
+**Verify.** With game mode running, `loginctl show-session <id> -p Type` for
+the session in `$XDG_RUNTIME_DIR/game-mode-keep-apps/game-session` says `tty`
+(it said `x11`). Go to GNOME, lock it, go to the game and back, type the
+password: the desktop opens. `gm-extra/flow.sh` checks that gamescope gets no
+`XDG_SESSION_TYPE`.
+
+## KI-55
+
+**View + Menu on GNOME never opened the popup while game mode ran**
+([#30](https://github.com/DevWebeloper/aura-glass/issues/30)).
+
+**Symptom.** On GNOME with the game still running, holding View + Menu for 1
+second went straight to the game, so the controller could not reach **End Game
+Mode**.
+
+**Root cause.** `act()` in `gamemode/combo.py` swapped both ways while game mode
+ran and asked the Helper only when it did not. That was the design; the popup's
+"Game Mode Is Running" form was reachable from the Quick Settings button only.
+
+**Fix.** A pad hold on GNOME asks the Helper (`AskGameMode`) first. When the
+Helper can't open the popup (lock screen, full-screen window, Helper off) the
+swap goes straight to the game as before, so the pad can always get back. From
+the game to GNOME stays direct, and so does `combo.py --swap` (Steam's "Switch
+to Desktop").
+
+**Verify.** On GNOME with game mode running, hold View + Menu for 1 second:
+"Game Mode Is Running" opens, and each of its buttons works. In the game the
+same hold shows GNOME. `gamemode/tests/test_combo.py` covers every case.
 
 ---
 
